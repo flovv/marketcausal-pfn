@@ -62,11 +62,20 @@ class PriorConfig:
     # Interventions & experimental anchors
     num_queries: int = 32
     query_multipliers: tuple[float, ...] = (0.0, 0.5, 1.5, 2.0)
+    active_query_prob: float = 0.85
     anchor_episode_prob: float = 0.5
     max_anchors: int = 2
     anchor_window_weeks: int = 4
     anchor_se_ratio_min: float = 0.05
     anchor_se_ratio_max: float = 0.30
+
+    # v2 realism & sim-to-real alignment
+    null_channel_prob: float = 0.20
+    price_channel_prob: float = 0.50
+    missing_cell_prob: float = 0.02
+    lead_confound_prob: float = 0.35
+    feedback_prob: float = 0.30
+    pantry_loading_prob: float = 0.20
 
     # Normalization constants
     eps: float = 1e-6

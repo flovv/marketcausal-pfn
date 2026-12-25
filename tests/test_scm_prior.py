@@ -55,12 +55,26 @@ def test_generator_batch_shapes_and_finiteness() -> None:
     b, t, v = batch.x_obs.shape
     assert b == 6
     assert cfg.time_steps_min <= t <= cfg.time_steps_max
-    assert v == 1 + cfg.num_channels_max + cfg.num_controls_max
+    assert v == 1 + cfg.num_channels_max + cfg.num_controls_max + (1 if cfg.price_channel_prob > 0 else 0)
     assert batch.v_type[:, 0].eq(ROLE_TARGET).all()
     assert batch.v_type[:, 1].eq(ROLE_MEDIA).all()
     assert batch.queries.shape == (6, cfg.num_queries, 4)
     assert batch.targets.shape == (6, cfg.num_queries)
-    assert batch.anchors.shape == (6, cfg.max_anchors, 5)
+    assert batch.anchors.shape == (6, cfg.max_anchors, 6)
     assert batch.x_obs.isfinite().all()
     assert batch.targets.isfinite().all()
     assert (batch.y_iqr > 0).all()
+
+
+def test_fast_exact_do_lift_matches_full() -> None:
+    cfg = PriorConfig.from_yaml(CONFIG_DIR / "prior_v2_realistic.yaml")
+    rng = np.random.default_rng(21)
+    u = rng.normal(size=60).astype(np.float32)
+    spend_out = generate_spend(rng, num_steps=60, num_channels=4, latent_demand=u, cfg=cfg)
+    resp = sample_response_params(rng, spend_out.spend, baseline_median=25.0, cfg=cfg)
+    acts, factual = compute_media_contribution(spend_out.spend, resp)
+
+    for ch in range(4):
+        full = exact_do_lift(spend_out.spend, resp, factual, ch, 8, 16, 1.5, factual_activations=None)
+        fast = exact_do_lift(spend_out.spend, resp, factual, ch, 8, 16, 1.5, factual_activations=acts)
+        assert abs(full - fast) < 1e-3

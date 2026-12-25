@@ -74,6 +74,12 @@ class RiemannDistributionHead(nn.Module):
                 borders[i] = borders[i - 1] + eps
         return torch.tensor(borders, dtype=torch.float32)
 
+    def set_borders(self, borders: torch.Tensor) -> None:
+        """Replace bucket borders in-place (preserving device and buffer registration)."""
+        if borders.numel() != self.num_buckets + 1:
+            raise ValueError(f"Expected {self.num_buckets + 1} borders, got {borders.numel()}")
+        self.borders.copy_(borders.to(device=self.borders.device, dtype=torch.float32))
+
     def forward(self, h: torch.Tensor) -> torch.Tensor:
         """Map query hidden states [..., D] -> bucket logits [..., K]."""
         return self.proj(h)

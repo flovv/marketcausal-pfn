@@ -81,7 +81,7 @@ class CellInputEncoder(nn.Module):
 class AnchorEncoder(nn.Module):
     """Encodes experimental anchor tuples in a channel-permutation-invariant way.
 
-    Each anchor tuple is (var_idx, t_start_norm, t_end_norm, lift_hat, lift_se).
+    Each anchor tuple is (var_idx, t_start_norm, t_end_norm, multiplier, lift_hat, lift_se).
     The variable identity is injected by gathering the learned column embedding
     at `var_idx` rather than embedding the raw integer index.
     """
@@ -89,7 +89,7 @@ class AnchorEncoder(nn.Module):
     def __init__(self, d_model: int) -> None:
         super().__init__()
         self.scalar_proj = nn.Sequential(
-            nn.Linear(4, d_model),  # [t_start_norm, t_end_norm, lift_hat, log_se]
+            nn.Linear(5, d_model),  # [t_start_norm, t_end_norm, multiplier, lift_hat, log_se]
             nn.GELU(),
             nn.Linear(d_model, d_model),
         )
@@ -98,7 +98,7 @@ class AnchorEncoder(nn.Module):
 
     def forward(
         self,
-        anchors: torch.Tensor,  # [B, N_anc, 5]
+        anchors: torch.Tensor,  # [B, N_anc, 6]
         var_summary: torch.Tensor,  # [B, V, D] permutation-invariant column summaries
     ) -> torch.Tensor:
         b, n_anc, _ = anchors.shape
@@ -109,9 +109,10 @@ class AnchorEncoder(nn.Module):
 
         t_start = anchors[:, :, 1]
         t_end = anchors[:, :, 2]
-        lift_hat = anchors[:, :, 3]
-        lift_se = torch.log(anchors[:, :, 4].clamp(min=1e-4))
-        feats = torch.stack([t_start, t_end, lift_hat, lift_se], dim=-1)
+        mult = anchors[:, :, 3]
+        lift_hat = anchors[:, :, 4]
+        lift_se = torch.log(anchors[:, :, 5].clamp(min=1e-4))
+        feats = torch.stack([t_start, t_end, mult, lift_hat, lift_se], dim=-1)
         return self.norm(self.scalar_proj(feats) + self.var_proj(col_emb))
 
 

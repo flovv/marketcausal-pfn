@@ -88,7 +88,15 @@ def sample_response_params(
 
     # Target total media share of baseline sales between 10% and 55%
     target_total_share = float(rng.uniform(0.10, 0.55))
-    raw_weights = rng.dirichlet(np.ones(num_channels)).astype(np.float32)
+    is_null = np.zeros(num_channels, dtype=bool)
+    if cfg.null_channel_prob > 0.0 and num_channels >= 2:
+        is_null = rng.random(num_channels) < cfg.null_channel_prob
+        if is_null.all():
+            is_null[int(rng.integers(0, num_channels))] = False
+    active_count = int((~is_null).sum())
+    active_weights = rng.dirichlet(np.ones(active_count)).astype(np.float32)
+    raw_weights = np.zeros(num_channels, dtype=np.float32)
+    raw_weights[~is_null] = active_weights
 
     for k in range(num_channels):
         if rng.random() < cfg.weibull_adstock_prob:
@@ -101,6 +109,15 @@ def sample_response_params(
             decay = float(rng.beta(1.5, 3.5))
             weights = _geometric_weights(decay, cfg.max_lag)
 
+        # Optional post-promo stockpiling / pantry-loading dip (negative carryover)
+        if not is_null[k] and cfg.pantry_loading_prob > 0.0 and rng.random() < cfg.pantry_loading_prob:
+            weights = np.zeros(cfg.max_lag, dtype=np.float32)
+            weights[0] = 1.0
+            if cfg.max_lag > 1:
+                weights[1] = -float(rng.uniform(0.12, 0.35))
+            if cfg.max_lag > 2:
+                weights[2] = -float(rng.uniform(0.05, 0.15))
+
         if rng.random() < cfg.logistic_saturation_prob:
             sat_type = "logistic"
             p1 = float(rng.uniform(0.8, 3.5))  # lambda
@@ -111,11 +128,11 @@ def sample_response_params(
             # Mix of concave (s <= 1) and S-shaped (s > 1)
             p2 = float(rng.uniform(0.55, 1.0) if rng.random() < 0.65 else rng.uniform(1.0, 2.4))
 
-        beta_base = float(baseline_median * target_total_share * raw_weights[k] * 2.2)
+        beta_base = 0.0 if is_null[k] else float(baseline_median * target_total_share * raw_weights[k] * 2.2)
 
         # Optional TVP drift (random walk or piecewise regime shift)
         beta_t = np.full(num_steps, beta_base, dtype=np.float32)
-        if cfg.tvp_drift_prob > 0.0 and rng.random() < cfg.tvp_drift_prob:
+        if not is_null[k] and cfg.tvp_drift_prob > 0.0 and rng.random() < cfg.tvp_drift_prob:
             if rng.random() < 0.5:
                 rw = np.cumsum(rng.normal(0.0, cfg.tvp_drift_std, size=num_steps)).astype(
                     np.float32

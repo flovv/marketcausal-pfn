@@ -34,8 +34,9 @@ def test_tiny_cpu_training_loop(tmp_path: Path) -> None:
         use_bf16=False,
         tiny=True,
     )
+    import math
     metrics = train(cfg)
-    assert metrics["final_loss"] > 0.0
+    assert math.isfinite(metrics["final_loss"])
     assert (tmp_path / "ckpt" / "marketcausal_latest.pt").exists()
 
 

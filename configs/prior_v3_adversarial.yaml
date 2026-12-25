@@ -48,8 +48,17 @@ stockout_drop_max: 0.85
 
 # Interventions & anchors
 num_queries: 32
+active_query_prob: 0.85
 anchor_episode_prob: 0.50
 max_anchors: 2
 anchor_window_weeks: 4
 anchor_se_ratio_min: 0.04
 anchor_se_ratio_max: 0.35
+
+# v2 realism (full adversarial stress)
+null_channel_prob: 0.25
+price_channel_prob: 0.60
+missing_cell_prob: 0.04
+lead_confound_prob: 0.45
+feedback_prob: 0.40
+pantry_loading_prob: 0.30

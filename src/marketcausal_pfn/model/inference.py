@@ -44,7 +44,7 @@ class MarketCausalPFNInference:
         self._num_steps = 0
         self._y_iqr = 1.0
         self._channel_to_var: dict[str, int] = {}
-        self._anchors: list[tuple[int, float, float, float, float]] = []
+        self._anchors: list[tuple[int, float, float, float, float, float]] = []
         self._x_obs: torch.Tensor | None = None
         self._x_mask: torch.Tensor | None = None
         self._t_mask: torch.Tensor | None = None
@@ -130,6 +130,7 @@ class MarketCausalPFNInference:
         t_end: int,
         lift_hat: float,
         lift_se: float,
+        multiplier: float = 0.0,
     ) -> MarketCausalPFNInference:
         """Condition the encoder in-context on an experimental lift measurement."""
         if not self._fitted:
@@ -137,14 +138,16 @@ class MarketCausalPFNInference:
         if channel not in self._channel_to_var:
             raise KeyError(f"Unknown channel/lever: {channel}")
         denom = float(max(self._num_steps - 1, 1))
+        win_len = float(max(1, t_end - t_start))
         var_idx = self._channel_to_var[channel]
         self._anchors.append(
             (
                 var_idx,
                 t_start / denom,
                 max(t_end - 1, t_start) / denom,
-                lift_hat / self._y_iqr,
-                max(lift_se / self._y_iqr, 1e-4),
+                float(multiplier),
+                lift_hat / (win_len * self._y_iqr),
+                max(lift_se / (win_len * self._y_iqr), 1e-4),
             )
         )
         self._recompute_memory()
@@ -203,17 +206,21 @@ class MarketCausalPFNInference:
         lo50, hi50 = self.model.head.credible_interval(logits, level=0.50)
         lo90, hi90 = self.model.head.credible_interval(logits, level=0.90)
 
+        win_lens = np.array([max(1, te - ts) for _, ts, te, _ in queries], dtype=np.float32)
+        scales = win_lens * self._y_iqr
+
         out: list[InterventionEstimate] = []
         for i, (ch, ts, te, mult) in enumerate(queries):
+            s_i = float(scales[i])
             out.append(
                 InterventionEstimate(
                     channel=ch,
                     t_start=ts,
                     t_end=te,
                     multiplier=float(mult),
-                    mean_lift=float(mean[i]),
-                    ci50=(float(lo50[i].item() * self._y_iqr), float(hi50[i].item() * self._y_iqr)),
-                    ci90=(float(lo90[i].item() * self._y_iqr), float(hi90[i].item() * self._y_iqr)),
+                    mean_lift=float(mean[i] * win_lens[i]),
+                    ci50=(float(lo50[i].item() * s_i), float(hi50[i].item() * s_i)),
+                    ci90=(float(lo90[i].item() * s_i), float(hi90[i].item() * s_i)),
                 )
             )
         return out

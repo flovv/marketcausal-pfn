@@ -34,6 +34,8 @@ class TrainConfig:
     num_workers: int = 0
     prefetch_factor: int = 2
     replay: bool = True
+    calibrate_borders: bool = True
+    border_calib_episodes: int = 128
     config_dir: str = "configs"
     output_dir: str = "checkpoints"
     seed: int = 42
@@ -78,6 +80,32 @@ def save_checkpoint(
     )
 
 
+def _calibrate_riemann_borders(
+    model: MarketCausalPFN,
+    curriculum: PriorCurriculum,
+    num_episodes: int,
+    seed: int,
+) -> None:
+    """Fit balanced quantile borders across all curriculum stages before training starts."""
+    from marketcausal_pfn.model.riemann_head import RiemannDistributionHead
+    from marketcausal_pfn.scm_prior.generator import SyntheticSCMGenerator
+
+    samples: list[np.ndarray] = []
+    per_stage = max(8, num_episodes // max(len(curriculum.stages), 1))
+    for i, stage in enumerate(curriculum.stages):
+        gen = SyntheticSCMGenerator(stage.config, seed=seed + 10_000 + i)
+        for _ in range(per_stage):
+            ep = gen.sample_episode()
+            samples.append(ep["targets"])  # type: ignore[arg-type]
+    all_y = np.concatenate(samples)
+    borders = RiemannDistributionHead.fit_borders_from_samples(all_y, num_buckets=model.head.num_buckets)
+    model.head.set_borders(borders)
+    print(
+        f"[borders] calibrated {model.head.num_buckets} quantile buckets "
+        f"over [{float(borders[0]):.3f}, {float(borders[-1]):.3f}] from {all_y.size} queries"
+    )
+
+
 def train(cfg: TrainConfig) -> dict[str, float]:
     """Run training over an infinite on-the-fly stream of synthetic marketing SCMs."""
     torch.manual_seed(cfg.seed)
@@ -89,6 +117,8 @@ def train(cfg: TrainConfig) -> dict[str, float]:
     optimizer = AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
 
     curriculum = PriorCurriculum.default_from_dir(cfg.config_dir, replay=cfg.replay)
+    if cfg.calibrate_borders:
+        _calibrate_riemann_borders(model, curriculum, cfg.border_calib_episodes, cfg.seed)
     rng = np.random.default_rng(cfg.seed)
 
     # Pre-sample the per-step curriculum configs (with replay mixing) for deterministic prefetching

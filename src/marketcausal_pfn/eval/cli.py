@@ -89,12 +89,12 @@ def evaluate_anchor_shift(
     with torch.no_grad():
         for _ in range(num_batches):
             b = gen.sample_batch(batch_size).to(device)
-            anc_hi = torch.zeros((batch_size, 2, 5), device=device)
-            anc_lo = torch.zeros((batch_size, 2, 5), device=device)
+            anc_hi = torch.zeros((batch_size, 2, 6), device=device)
+            anc_lo = torch.zeros((batch_size, 2, 6), device=device)
             anc_mask = torch.zeros((batch_size, 2), dtype=torch.bool, device=device)
             anc_mask[:, 0] = True
-            anc_hi[:, 0] = torch.tensor([1.0, 0.2, 0.4, 3.0, 0.05], device=device)
-            anc_lo[:, 0] = torch.tensor([1.0, 0.2, 0.4, -0.5, 0.05], device=device)
+            anc_hi[:, 0] = torch.tensor([1.0, 0.2, 0.4, 2.0, 0.8, 0.05], device=device)
+            anc_lo[:, 0] = torch.tensor([1.0, 0.2, 0.4, 2.0, -0.2, 0.05], device=device)
 
             logits_hi = model(b.x_obs, b.x_mask, b.t_mask, b.v_type, b.queries, anc_hi, anc_mask)
             logits_lo = model(b.x_obs, b.x_mask, b.t_mask, b.v_type, b.queries, anc_lo, anc_mask)

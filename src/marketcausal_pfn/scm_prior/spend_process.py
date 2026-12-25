@@ -100,8 +100,24 @@ def generate_spend(
             rho = 0.0
         endogeneity[k] = rho
 
-        # Mix latent demand shock U_t into spend driver (mimicking chasing intent)
-        log_spend = np.sqrt(max(1.0 - rho**2, 0.05)) * driver + rho * latent_demand
+        # Mix contemporaneous, forward-looking (pre-holiday booking), or lagged (ROAS feedback) demand
+        conf_sig = latent_demand
+        if cfg.endogeneity_enabled and rho > 0.0:
+            if cfg.lead_confound_prob > 0.0 and rng.random() < cfg.lead_confound_prob:
+                lead = int(rng.integers(1, 4))
+                lead_sig = np.roll(latent_demand, -lead)
+                lead_sig[-lead:] = latent_demand[-1]
+                conf_sig = 0.5 * conf_sig + 0.5 * lead_sig
+            if cfg.feedback_prob > 0.0 and rng.random() < cfg.feedback_prob:
+                lag = int(rng.integers(1, 3))
+                lag_sig = np.roll(latent_demand, lag)
+                lag_sig[:lag] = latent_demand[0]
+                conf_sig = 0.5 * conf_sig + 0.5 * lag_sig
+            conf_std = float(np.std(conf_sig))
+            if conf_std > cfg.eps:
+                conf_sig = (conf_sig - np.mean(conf_sig)) / conf_std
+
+        log_spend = np.sqrt(max(1.0 - rho**2, 0.05)) * driver + rho * conf_sig
         vol = float(rng.uniform(0.35, 0.9))
         level = float(np.exp(rng.uniform(0.5, 2.5)))  # varied raw brand budgets
         raw_s = level * np.exp(np.clip(vol * log_spend, -3.5, 3.5))

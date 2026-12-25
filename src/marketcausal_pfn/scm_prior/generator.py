@@ -1,4 +1,4 @@
-"""Vectorized episode sampler and scale-invariant batch generator."""
+"""Vectorized episode sampler and scale-invariant batch generator (v2 prior)."""
 
 from __future__ import annotations
 
@@ -29,10 +29,10 @@ class EpisodeBatch:
     x_mask: torch.Tensor  # [B, T_max, V_max] bool (True where observed & valid)
     t_mask: torch.Tensor  # [B, T_max] bool (True where time step valid)
     v_type: torch.Tensor  # [B, V_max] long role ids {PAD, TARGET, MEDIA, CONTROL, PRICE}
-    anchors: torch.Tensor  # [B, N_anc, 5] (var_idx, t_start_norm, t_end_norm, lift_hat, lift_se)
+    anchors: torch.Tensor  # [B, N_anc, 6] (var_idx, t_start_norm, t_end_norm, multiplier, lift_hat, lift_se)
     anchor_mask: torch.Tensor  # [B, N_anc] bool (True where anchor valid)
     queries: torch.Tensor  # [B, N_qry, 4] (var_idx, t_start_norm, t_end_norm, multiplier)
-    targets: torch.Tensor  # [B, N_qry] normalized exact counterfactual lift Delta Y*
+    targets: torch.Tensor  # [B, N_qry] per-week normalized exact counterfactual lift Delta Y*
     y_iqr: torch.Tensor  # [B] robust scale factor to unnormalize predictions back to raw units
 
     def to(self, device: torch.device | str) -> EpisodeBatch:
@@ -103,19 +103,39 @@ class SyntheticSCMGenerator:
             else int(num_controls)
         )
 
+        # Optional observed price covariate with realistic negative demand elasticity
+        has_price = bool(cfg.price_channel_prob > 0.0 and self.rng.random() < cfg.price_channel_prob)
+        num_price = 1 if has_price else 0
+
         base = generate_baseline(self.rng, t, m, cfg)
         spend_out = generate_spend(self.rng, t, c, base.latent_demand, cfg)
         baseline_med = float(np.median(base.baseline))
         response = sample_response_params(self.rng, spend_out.spend, baseline_med, cfg)
-        _, media_total = compute_media_contribution(spend_out.spend, response)
+        activations, media_total = compute_media_contribution(spend_out.spend, response)
 
-        y_raw = np.maximum(base.baseline + base.control_effects + media_total + base.noise, 0.0)
+        price_effect = np.zeros(t, dtype=np.float32)
+        price_norm = np.zeros(t, dtype=np.float32)
+        if has_price:
+            # Standardized log-price series with occasional temporary promo discounts
+            p_raw = self.rng.normal(0.0, 0.08, size=t).astype(np.float32)
+            promo_mask = self.rng.random(t) < 0.20
+            p_raw[promo_mask] -= self.rng.uniform(0.10, 0.35, size=int(promo_mask.sum())).astype(np.float32)
+            p_std = float(np.std(p_raw)) + cfg.eps
+            price_norm = np.clip((p_raw - float(np.mean(p_raw))) / p_std, -6.0, 6.0).astype(np.float32)
+            # Negative price elasticity (higher price -> lower sales)
+            elast = -float(self.rng.uniform(0.05, 0.30)) * baseline_med
+            price_effect = elast * price_norm
+
+        y_raw = np.maximum(
+            base.baseline + base.control_effects + price_effect + media_total + base.noise,
+            0.0,
+        )
         y_med, y_iqr = robust_target_stats(y_raw, cfg.eps)
         y_norm = np.clip((y_raw - y_med) / y_iqr, -10.0, 10.0).astype(np.float32)
 
-        # Normalize spend channels and controls
-        v_total = 1 + c + m
+        v_total = 1 + c + m + num_price
         x_obs = np.zeros((t, v_total), dtype=np.float32)
+        x_mask = np.ones((t, v_total), dtype=bool)
         v_type = np.zeros(v_total, dtype=np.int64)
 
         x_obs[:, 0] = y_norm
@@ -127,6 +147,15 @@ class SyntheticSCMGenerator:
         for j in range(m):
             x_obs[:, 1 + c + j] = np.clip(base.controls[:, j], -6.0, 6.0)
             v_type[1 + c + j] = ROLE_CONTROL
+        if has_price:
+            x_obs[:, 1 + c + m] = price_norm
+            v_type[1 + c + m] = ROLE_PRICE
+
+        # Randomly mask a small fraction of cells so CellInputEncoder learns missingness semantics
+        if cfg.missing_cell_prob > 0.0:
+            drop = self.rng.random((t, v_total)) < cfg.missing_cell_prob
+            x_mask[drop] = False
+            x_obs[drop] = 0.0
 
         interventions = sample_queries_and_anchors(
             rng=self.rng,
@@ -135,6 +164,7 @@ class SyntheticSCMGenerator:
             factual_media_total=media_total,
             y_iqr=y_iqr,
             cfg=cfg,
+            factual_activations=activations,
         )
 
         # Shift channel_idx (0..C-1) -> variable column idx (1..C) since col 0 is TARGET
@@ -145,6 +175,7 @@ class SyntheticSCMGenerator:
 
         return {
             "x_obs": x_obs,
+            "x_mask": x_mask,
             "v_type": v_type,
             "anchors": anchors,
             "anchor_mask": interventions.anchor_mask,
@@ -156,17 +187,17 @@ class SyntheticSCMGenerator:
     def sample_batch(self, batch_size: int) -> EpisodeBatch:
         """Sample a padded PyTorch batch of distinct synthetic brands."""
         cfg = self.cfg
-        # Share T and variable caps within a batch for efficient tensor packing
         t_batch = int(self.rng.integers(cfg.time_steps_min, cfg.time_steps_max + 1))
         c_max = int(cfg.num_channels_max)
         m_max = int(cfg.num_controls_max)
-        v_max = 1 + c_max + m_max
+        p_max = 1 if cfg.price_channel_prob > 0.0 else 0
+        v_max = 1 + c_max + m_max + p_max
 
         x_obs = np.zeros((batch_size, t_batch, v_max), dtype=np.float32)
         x_mask = np.zeros((batch_size, t_batch, v_max), dtype=bool)
         t_mask = np.ones((batch_size, t_batch), dtype=bool)
         v_type = np.zeros((batch_size, v_max), dtype=np.int64)
-        anchors = np.zeros((batch_size, cfg.max_anchors, 5), dtype=np.float32)
+        anchors = np.zeros((batch_size, cfg.max_anchors, 6), dtype=np.float32)
         anchor_mask = np.zeros((batch_size, cfg.max_anchors), dtype=bool)
         queries = np.zeros((batch_size, cfg.num_queries, 4), dtype=np.float32)
         targets = np.zeros((batch_size, cfg.num_queries), dtype=np.float32)
@@ -178,7 +209,7 @@ class SyntheticSCMGenerator:
             assert isinstance(ep_x, np.ndarray)
             v_ep = ep_x.shape[1]
             x_obs[b, :, :v_ep] = ep_x
-            x_mask[b, :, :v_ep] = True
+            x_mask[b, :, :v_ep] = ep["x_mask"]
             v_type[b, :v_ep] = ep["v_type"]
             anchors[b] = ep["anchors"]
             anchor_mask[b] = ep["anchor_mask"]
