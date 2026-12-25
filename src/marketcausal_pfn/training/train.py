@@ -40,7 +40,9 @@ class TrainConfig:
     output_dir: str = "checkpoints"
     seed: int = 42
     device: str = "auto"
-    use_bf16: bool = True
+    precision: str = "auto"  # "auto", "bf16", "fp16", or "fp32"
+    use_bf16: bool = True  # Kept for backward compatibility when precision="auto"
+    resume: str = ""  # Optional checkpoint path to resume training from
     tiny: bool = False
 
 
@@ -48,6 +50,23 @@ def _resolve_device(device_str: str) -> torch.device:
     if device_str == "auto":
         return torch.device("cuda" if torch.cuda.is_available() else "cpu")
     return torch.device(device_str)
+
+
+def _resolve_precision(precision: str, device: torch.device, use_bf16: bool = True) -> tuple[bool, torch.dtype, bool]:
+    """Return (amp_enabled, amp_dtype, use_grad_scaler) safe for T4 (fp16) and A100+ (bf16)."""
+    if device.type != "cuda":
+        return False, torch.float32, False
+    p = precision.lower()
+    if p == "fp32":
+        return False, torch.float32, False
+    if p == "fp16":
+        return True, torch.float16, True
+    if p == "bf16":
+        return True, torch.bfloat16, False
+    # auto: pick bf16 on Ampere+ (compute capability >= 8.0), fp16+GradScaler on T4/Volta/Turing
+    if use_bf16 and torch.cuda.get_device_capability(device)[0] >= 8:
+        return True, torch.bfloat16, False
+    return True, torch.float16, True
 
 
 def _cosine_lr(step: int, total_steps: int, base_lr: float, warmup: int, min_ratio: float) -> float:
@@ -110,17 +129,32 @@ def train(cfg: TrainConfig) -> dict[str, float]:
     """Run training over an infinite on-the-fly stream of synthetic marketing SCMs."""
     torch.manual_seed(cfg.seed)
     device = _resolve_device(cfg.device)
-    amp_enabled = cfg.use_bf16 and device.type == "cuda"
+    amp_enabled, amp_dtype, use_scaler = _resolve_precision(cfg.precision, device, cfg.use_bf16)
+    scaler = torch.amp.GradScaler("cuda", enabled=use_scaler)
 
     model_cfg = ModelConfig.tiny() if cfg.tiny else ModelConfig()
+    start_step = 0
+    resume_ckpt = None
+    if cfg.resume:
+        resume_path = Path(cfg.resume)
+        if not resume_path.exists():
+            raise FileNotFoundError(f"Resume checkpoint not found: {resume_path}")
+        resume_ckpt = torch.load(resume_path, map_location=device, weights_only=False)
+        model_cfg = ModelConfig(**resume_ckpt["model_config"])
+        start_step = int(resume_ckpt.get("step", 0))
+
     model = MarketCausalPFN(model_cfg).to(device)
     optimizer = AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
 
     curriculum = PriorCurriculum.default_from_dir(cfg.config_dir, replay=cfg.replay)
-    if cfg.calibrate_borders:
+    if resume_ckpt is not None:
+        model.load_state_dict(resume_ckpt["model_state_dict"])
+        optimizer.load_state_dict(resume_ckpt["optimizer_state_dict"])
+        print(f"[resume] loaded {cfg.resume} at step={start_step}/{cfg.total_steps}")
+    elif cfg.calibrate_borders:
         _calibrate_riemann_borders(model, curriculum, cfg.border_calib_episodes, cfg.seed)
-    rng = np.random.default_rng(cfg.seed)
 
+    rng = np.random.default_rng(cfg.seed)
     # Pre-sample the per-step curriculum configs (with replay mixing) for deterministic prefetching
     primary_names: list[str] = []
     cfg_dicts: list[dict[str, object]] = []
@@ -129,24 +163,35 @@ def train(cfg: TrainConfig) -> dict[str, float]:
         sampled = curriculum.sample_config_for_step(step, cfg.total_steps, rng)
         cfg_dicts.append(sampled.to_dict())
 
+    if start_step >= cfg.total_steps:
+        print(f"[resume] start_step={start_step} >= total_steps={cfg.total_steps}; nothing to do.")
+        return {
+            "initial_loss": float(resume_ckpt.get("last_loss", 0.0)) if resume_ckpt else 0.0,
+            "final_loss": float(resume_ckpt.get("last_loss", 0.0)) if resume_ckpt else 0.0,
+            "mean_loss": float(resume_ckpt.get("last_loss", 0.0)) if resume_ckpt else 0.0,
+            "num_parameters": float(model.num_parameters()),
+        }
+
     model.train()
-    active_stage_name = primary_names[0]
+    active_stage_name = primary_names[start_step]
     losses: list[float] = []
     t0 = time.perf_counter()
 
+    prec_label = "fp32" if not amp_enabled else ("bf16" if amp_dtype == torch.bfloat16 else "fp16+scaler")
     print(
-        f"[train] device={device} amp_bf16={amp_enabled} replay={cfg.replay} "
+        f"[train] device={device} precision={prec_label} replay={cfg.replay} "
         f"workers={cfg.num_workers} params={model.num_parameters():,} "
-        f"steps={cfg.total_steps} batch={cfg.batch_size}"
+        f"steps={start_step}->{cfg.total_steps} batch={cfg.batch_size}"
     )
 
     with MultiWorkerBatchLoader(
         batch_size=cfg.batch_size,
         num_workers=cfg.num_workers,
         prefetch_factor=cfg.prefetch_factor,
-        base_seed=cfg.seed,
+        base_seed=cfg.seed + start_step,
     ) as loader:
-        for step, batch in enumerate(loader.iter_batches(cfg_dicts)):
+        for offset, batch in enumerate(loader.iter_batches(cfg_dicts[start_step:])):
+            step = start_step + offset
             if primary_names[step] != active_stage_name:
                 active_stage_name = primary_names[step]
                 print(f"[curriculum] step={step} primary stage switched to {active_stage_name}")
@@ -158,20 +203,27 @@ def train(cfg: TrainConfig) -> dict[str, float]:
             batch = batch.to(device)
             optimizer.zero_grad(set_to_none=True)
 
-            with torch.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=amp_enabled):
+            with torch.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_enabled):
                 logits = model.forward_batch(batch)
                 loss = model.head.loss(logits, batch.targets, crps_weight=cfg.crps_weight)
 
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
-            optimizer.step()
+            if use_scaler:
+                scaler.scale(loss).backward()
+                scaler.unscale_(optimizer)
+                torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
+                scaler.step(optimizer)
+                scaler.update()
+            else:
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
+                optimizer.step()
 
             loss_val = float(loss.detach().cpu().item())
             losses.append(loss_val)
 
-            if (step + 1) % cfg.log_every == 0 or step == 0 or (step + 1) == cfg.total_steps:
+            if (step + 1) % cfg.log_every == 0 or offset == 0 or (step + 1) == cfg.total_steps:
                 elapsed = time.perf_counter() - t0
-                eps_per_sec = ((step + 1) * cfg.batch_size) / max(elapsed, 1e-6)
+                eps_per_sec = ((offset + 1) * cfg.batch_size) / max(elapsed, 1e-6)
                 print(
                     f"step={step + 1}/{cfg.total_steps} stage={active_stage_name} "
                     f"loss={loss_val:.4f} lr={lr_now:.2e} eps/s={eps_per_sec:.2f}"
@@ -180,6 +232,7 @@ def train(cfg: TrainConfig) -> dict[str, float]:
             if cfg.save_every > 0 and (step + 1) % cfg.save_every == 0:
                 ckpt_path = Path(cfg.output_dir) / f"marketcausal_step_{step + 1}.pt"
                 save_checkpoint(ckpt_path, model, optimizer, step + 1, cfg, loss_val)
+                save_checkpoint(Path(cfg.output_dir) / "marketcausal_latest.pt", model, optimizer, step + 1, cfg, loss_val)
 
     final_path = Path(cfg.output_dir) / "marketcausal_latest.pt"
     save_checkpoint(final_path, model, optimizer, cfg.total_steps, cfg, losses[-1])
@@ -205,6 +258,14 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--output-dir", type=str, default="checkpoints")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", type=str, default="auto")
+    parser.add_argument(
+        "--precision",
+        type=str,
+        default="auto",
+        choices=["auto", "bf16", "fp16", "fp32"],
+        help="Mixed precision mode (auto selects fp16+GradScaler on T4, bf16 on A100+).",
+    )
+    parser.add_argument("--resume", type=str, default="", help="Optional path to checkpoint .pt to resume from.")
     parser.add_argument("--tiny", action="store_true", help="Use tiny model preset (CPU smoke test).")
     parser.add_argument("--smoke-test", action="store_true", help="Run a fast 5-step CPU smoke test.")
     args = parser.parse_args(argv)
@@ -222,6 +283,7 @@ def main(argv: list[str] | None = None) -> None:
             output_dir=args.output_dir,
             seed=args.seed,
             device="cpu",
+            precision="fp32",
             use_bf16=False,
             tiny=True,
         )
@@ -239,6 +301,8 @@ def main(argv: list[str] | None = None) -> None:
             output_dir=args.output_dir,
             seed=args.seed,
             device=args.device,
+            precision=args.precision,
+            resume=args.resume,
             tiny=args.tiny,
         )
 

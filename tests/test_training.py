@@ -80,3 +80,43 @@ def test_eval_cli_report(tmp_path: Path) -> None:
     assert "anchor_shift_iqr" in report
     assert "collinearity_ci90_width" in report
     assert "prior_v1_clean" in report["regimes"]
+
+
+def test_resume_from_checkpoint(tmp_path: Path) -> None:
+    ckpt_dir = tmp_path / "ckpt"
+    cfg1 = TrainConfig(
+        total_steps=2,
+        batch_size=2,
+        warmup_steps=1,
+        log_every=1,
+        save_every=0,
+        config_dir=str(CONFIG_DIR),
+        output_dir=str(ckpt_dir),
+        seed=11,
+        device="cpu",
+        precision="fp32",
+        tiny=True,
+    )
+    train(cfg1)
+    latest = ckpt_dir / "marketcausal_latest.pt"
+    assert latest.exists()
+
+    cfg2 = TrainConfig(
+        total_steps=4,
+        batch_size=2,
+        warmup_steps=1,
+        log_every=1,
+        save_every=0,
+        config_dir=str(CONFIG_DIR),
+        output_dir=str(ckpt_dir),
+        seed=11,
+        device="cpu",
+        precision="fp32",
+        resume=str(latest),
+        tiny=True,
+    )
+    metrics2 = train(cfg2)
+    assert metrics2["num_parameters"] > 0
+    import torch
+    saved = torch.load(latest, map_location="cpu", weights_only=False)
+    assert saved["step"] == 4
