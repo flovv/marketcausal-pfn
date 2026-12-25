@@ -78,3 +78,28 @@ def test_fast_exact_do_lift_matches_full() -> None:
         full = exact_do_lift(spend_out.spend, resp, factual, ch, 8, 16, 1.5, factual_activations=None)
         fast = exact_do_lift(spend_out.spend, resp, factual, ch, 8, 16, 1.5, factual_activations=acts)
         assert abs(full - fast) < 1e-3
+
+
+def test_brand_search_mediator_archetype() -> None:
+    cfg = PriorConfig.from_yaml(CONFIG_DIR / "prior_v3_adversarial.yaml")
+    # Force Brand-Search Mediator in every episode
+    forced = PriorConfig(**{**cfg.to_dict(), "brand_search_mediator_prob": 1.0, "num_channels_min": 4, "num_channels_max": 4})
+    gen = SyntheticSCMGenerator(forced, seed=77)
+
+    max_y_corrs = []
+    min_lifts = []
+    for _ in range(40):
+        ep = gen.sample_episode(num_steps=104, num_channels=4)
+        x = ep["x_obs"]
+        assert isinstance(x, np.ndarray)
+        y = x[:, 0]
+        corrs = [
+            float(np.corrcoef(y, x[:, 1 + k])[0, 1]) if np.std(x[:, 1 + k]) > 1e-6 else 0.0
+            for k in range(4)
+        ]
+        max_y_corrs.append(max(corrs))
+        # At least one query target should be near zero (from the zero/tiny-beta brand search channel)
+        min_lifts.append(float(np.min(np.abs(ep["targets"]))))
+
+    assert float(np.median(max_y_corrs)) > 0.55
+    assert float(np.median(min_lifts)) < 0.02
