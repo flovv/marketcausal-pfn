@@ -81,3 +81,41 @@ def test_tier3_semi_synthetic_case() -> None:
     lift_1 = true_case_lift(case, channel_idx=0, t_start=10, t_end=14, multiplier=1.0)
     assert abs(lift_1) < 1e-4
     assert iroas_mape(np.array([2.0]), np.array([2.0]), np.array([10.0])) == 0.0
+
+
+def test_tier3_runner_end_to_end(tmp_path: Path) -> None:
+    from marketcausal_pfn.eval.run_tier3 import run_tier3_benchmark
+    from marketcausal_pfn.training.train import TrainConfig, train
+
+    ckpt_dir = tmp_path / "ckpt"
+    cfg = TrainConfig(
+        total_steps=1,
+        batch_size=2,
+        warmup_steps=1,
+        log_every=1,
+        save_every=0,
+        config_dir=str(Path(__file__).resolve().parents[1] / "configs"),
+        output_dir=str(ckpt_dir),
+        seed=5,
+        device="cpu",
+        precision="fp32",
+        tiny=True,
+    )
+    train(cfg)
+
+    rng = np.random.default_rng(1)
+    baseline = np.maximum(100.0 + 20.0 * np.sin(np.linspace(0, 6 * np.pi, 60)) + rng.normal(0, 5.0, 60), 10.0)
+    report = run_tier3_benchmark(
+        checkpoint_path=ckpt_dir / "marketcausal_latest.pt",
+        real_baseline=baseline,
+        config_path=Path(__file__).resolve().parents[1] / "configs" / "prior_v2_realistic.yaml",
+        horizons=(26, 52),
+        cases_per_horizon=2,
+        num_channels=3,
+        seed=7,
+        device="cpu",
+    )
+    assert "26w" in report["horizons"]
+    assert "52w" in report["horizons"]
+    assert "pfn" in report["horizons"]["26w"]
+    assert "ridge_adstock" in report["horizons"]["26w"]

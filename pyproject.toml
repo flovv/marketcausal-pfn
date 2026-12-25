@@ -36,6 +36,7 @@ mcp = [
 [project.scripts]
 marketcausal-train = "marketcausal_pfn.training.train:main"
 marketcausal-eval = "marketcausal_pfn.eval.cli:main"
+marketcausal-tier3 = "marketcausal_pfn.eval.run_tier3:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/marketcausal_pfn"]
