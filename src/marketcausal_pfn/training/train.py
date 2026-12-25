@@ -43,6 +43,7 @@ class TrainConfig:
     precision: str = "auto"  # "auto", "bf16", "fp16", or "fp32"
     use_bf16: bool = True  # Kept for backward compatibility when precision="auto"
     resume: str = ""  # Optional checkpoint path to resume training from
+    multi_gpu: bool = False  # Wrap forward with nn.DataParallel when >1 CUDA device available
     tiny: bool = False
 
 
@@ -172,14 +173,18 @@ def train(cfg: TrainConfig) -> dict[str, float]:
             "num_parameters": float(model.num_parameters()),
         }
 
+    use_dp = cfg.multi_gpu and device.type == "cuda" and torch.cuda.device_count() > 1
+    forward_model: torch.nn.Module = torch.nn.DataParallel(model) if use_dp else model
+
     model.train()
     active_stage_name = primary_names[start_step]
     losses: list[float] = []
     t0 = time.perf_counter()
 
     prec_label = "fp32" if not amp_enabled else ("bf16" if amp_dtype == torch.bfloat16 else "fp16+scaler")
+    dp_label = f"dp({torch.cuda.device_count()})" if use_dp else "single"
     print(
-        f"[train] device={device} precision={prec_label} replay={cfg.replay} "
+        f"[train] device={device} parallel={dp_label} precision={prec_label} replay={cfg.replay} "
         f"workers={cfg.num_workers} params={model.num_parameters():,} "
         f"steps={start_step}->{cfg.total_steps} batch={cfg.batch_size}"
     )
@@ -204,8 +209,17 @@ def train(cfg: TrainConfig) -> dict[str, float]:
             optimizer.zero_grad(set_to_none=True)
 
             with torch.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_enabled):
-                logits = model.forward_batch(batch)
-                loss = model.head.loss(logits, batch.targets, crps_weight=cfg.crps_weight)
+                logits = forward_model(
+                    x_obs=batch.x_obs,
+                    x_mask=batch.x_mask,
+                    t_mask=batch.t_mask,
+                    v_type=batch.v_type,
+                    queries=batch.queries,
+                    anchors=batch.anchors,
+                    anchor_mask=batch.anchor_mask,
+                )
+            # Always evaluate Riemann NLL/CRPS strictly in fp32 outside autocast
+            loss = model.head.loss(logits.float(), batch.targets.float(), crps_weight=cfg.crps_weight)
 
             if use_scaler:
                 scaler.scale(loss).backward()
@@ -266,6 +280,7 @@ def main(argv: list[str] | None = None) -> None:
         help="Mixed precision mode (auto selects fp16+GradScaler on T4, bf16 on A100+).",
     )
     parser.add_argument("--resume", type=str, default="", help="Optional path to checkpoint .pt to resume from.")
+    parser.add_argument("--multi-gpu", action="store_true", help="Use nn.DataParallel across multiple CUDA GPUs (e.g., Kaggle T4 x2).")
     parser.add_argument("--tiny", action="store_true", help="Use tiny model preset (CPU smoke test).")
     parser.add_argument("--smoke-test", action="store_true", help="Run a fast 5-step CPU smoke test.")
     args = parser.parse_args(argv)
@@ -303,6 +318,7 @@ def main(argv: list[str] | None = None) -> None:
             device=args.device,
             precision=args.precision,
             resume=args.resume,
+            multi_gpu=args.multi_gpu,
             tiny=args.tiny,
         )
 
