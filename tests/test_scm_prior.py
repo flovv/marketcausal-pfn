@@ -1,0 +1,66 @@
+"""Unit tests for the synthetic marketing SCM prior engine."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from marketcausal_pfn.scm_prior.config import PriorConfig
+from marketcausal_pfn.scm_prior.generator import ROLE_MEDIA, ROLE_TARGET, SyntheticSCMGenerator
+from marketcausal_pfn.scm_prior.interventions import exact_do_lift
+from marketcausal_pfn.scm_prior.spend_process import generate_spend
+from marketcausal_pfn.scm_prior.transforms import compute_media_contribution, sample_response_params
+
+CONFIG_DIR = Path(__file__).resolve().parents[1] / "configs"
+
+
+@pytest.mark.parametrize(
+    "filename",
+    ["prior_v1_clean.yaml", "prior_v2_realistic.yaml", "prior_v3_adversarial.yaml"],
+)
+def test_curriculum_configs_load(filename: str) -> None:
+    cfg = PriorConfig.from_yaml(CONFIG_DIR / filename)
+    assert cfg.time_steps_min <= cfg.time_steps_max
+    assert cfg.num_channels_min <= cfg.num_channels_max
+    assert cfg.num_queries > 0
+
+
+def test_exact_do_identity_and_monotonicity() -> None:
+    cfg = PriorConfig.from_yaml(CONFIG_DIR / "prior_v1_clean.yaml")
+    rng = np.random.default_rng(7)
+    u = rng.normal(size=80).astype(np.float32)
+    spend_out = generate_spend(rng, num_steps=80, num_channels=3, latent_demand=u, cfg=cfg)
+    resp = sample_response_params(rng, spend_out.spend, baseline_median=20.0, cfg=cfg)
+    _, factual = compute_media_contribution(spend_out.spend, resp)
+
+    # multiplier=1.0 must produce exactly 0.0 incremental outcome
+    lift_id = exact_do_lift(spend_out.spend, resp, factual, channel_idx=1, t_start=10, t_end=18, multiplier=1.0)
+    assert abs(lift_id) < 1e-4
+
+    # With non-negative beta_t and zero synergy, higher spend multiplier >= lower multiplier
+    lift_0 = exact_do_lift(spend_out.spend, resp, factual, channel_idx=1, t_start=10, t_end=18, multiplier=0.0)
+    lift_2 = exact_do_lift(spend_out.spend, resp, factual, channel_idx=1, t_start=10, t_end=18, multiplier=2.0)
+    assert lift_0 <= 1e-4
+    assert lift_2 >= -1e-4
+    assert lift_2 >= lift_0
+
+
+def test_generator_batch_shapes_and_finiteness() -> None:
+    cfg = PriorConfig.from_yaml(CONFIG_DIR / "prior_v3_adversarial.yaml")
+    gen = SyntheticSCMGenerator(cfg, seed=123)
+    batch = gen.sample_batch(batch_size=6)
+
+    b, t, v = batch.x_obs.shape
+    assert b == 6
+    assert cfg.time_steps_min <= t <= cfg.time_steps_max
+    assert v == 1 + cfg.num_channels_max + cfg.num_controls_max
+    assert batch.v_type[:, 0].eq(ROLE_TARGET).all()
+    assert batch.v_type[:, 1].eq(ROLE_MEDIA).all()
+    assert batch.queries.shape == (6, cfg.num_queries, 4)
+    assert batch.targets.shape == (6, cfg.num_queries)
+    assert batch.anchors.shape == (6, cfg.max_anchors, 5)
+    assert batch.x_obs.isfinite().all()
+    assert batch.targets.isfinite().all()
+    assert (batch.y_iqr > 0).all()

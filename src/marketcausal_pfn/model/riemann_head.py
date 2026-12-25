@@ -1,0 +1,152 @@
+"""Riemann (Bar) Distribution Head for Posterior Predictive Distributions (PPD)."""
+
+from __future__ import annotations
+
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+
+class RiemannDistributionHead(nn.Module):
+    """Full-support Riemann (Bar) distribution over continuous target buckets.
+
+    Outputs logits over `num_buckets` contiguous bins covering `[border_min, border_max]`,
+    with exact continuous NLL loss, optional CRPS auxiliary loss, mean, and exact CDF
+    inversion for credible intervals.
+    """
+
+    def __init__(
+        self,
+        d_model: int,
+        num_buckets: int = 200,
+        border_min: float = -12.0,
+        border_max: float = 12.0,
+        borders: torch.Tensor | None = None,
+    ) -> None:
+        super().__init__()
+        self.num_buckets = num_buckets
+        if borders is None:
+            # Hybrid spacing: denser near 0 where most normalized lifts reside
+            u = torch.linspace(-1.0, 1.0, num_buckets + 1, dtype=torch.float32)
+            # Smooth cubic warp preserves monotonicity and broad tail support
+            warped = 0.45 * u + 0.55 * (u**3)
+            scale = max(abs(border_min), abs(border_max))
+            borders = warped * scale
+        if borders.numel() != num_buckets + 1:
+            raise ValueError(f"Expected {num_buckets + 1} borders, got {borders.numel()}")
+        self.register_buffer("borders", borders.clone().detach().float())
+        self.proj = nn.Sequential(
+            nn.LayerNorm(d_model),
+            nn.Linear(d_model, d_model),
+            nn.GELU(),
+            nn.Linear(d_model, num_buckets),
+        )
+
+    @property
+    def widths(self) -> torch.Tensor:
+        return (self.borders[1:] - self.borders[:-1]).clamp(min=1e-6)
+
+    @property
+    def centers(self) -> torch.Tensor:
+        return 0.5 * (self.borders[1:] + self.borders[:-1])
+
+    @classmethod
+    def fit_borders_from_samples(
+        cls,
+        samples: np.ndarray,
+        num_buckets: int = 200,
+        tail_pad: float = 1.25,
+    ) -> torch.Tensor:
+        """Compute strictly increasing quantile-based bucket borders from prior targets."""
+        flat = np.asarray(samples, dtype=np.float64).ravel()
+        flat = flat[np.isfinite(flat)]
+        if flat.size < num_buckets:
+            raise ValueError("Need more samples than num_buckets to estimate quantile borders.")
+        qs = np.linspace(0.0, 100.0, num_buckets + 1)
+        borders = np.percentile(flat, qs)
+        borders[0] -= tail_pad * max(float(np.std(flat)), 0.5)
+        borders[-1] += tail_pad * max(float(np.std(flat)), 0.5)
+        # Ensure strict monotonicity
+        eps = 1e-4
+        for i in range(1, len(borders)):
+            if borders[i] <= borders[i - 1] + eps:
+                borders[i] = borders[i - 1] + eps
+        return torch.tensor(borders, dtype=torch.float32)
+
+    def forward(self, h: torch.Tensor) -> torch.Tensor:
+        """Map query hidden states [..., D] -> bucket logits [..., K]."""
+        return self.proj(h)
+
+    def nll_loss(self, logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        """Exact continuous Negative Log-Likelihood: -log (p_bucket / width_bucket)."""
+        flat_logits = logits.reshape(-1, self.num_buckets)
+        flat_y = targets.reshape(-1)
+        bucket_idx = torch.bucketize(flat_y, self.borders[1:-1], right=False).clamp(
+            0, self.num_buckets - 1
+        )
+        log_probs = F.log_softmax(flat_logits, dim=-1)
+        log_widths = torch.log(self.widths.to(dtype=flat_logits.dtype))
+        selected_log_density = log_probs.gather(1, bucket_idx[:, None]).squeeze(1) - log_widths[
+            bucket_idx
+        ]
+        return -selected_log_density.mean()
+
+    def crps_loss(self, logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        """Differentiable bucketed CRPS approximation for sharper calibration."""
+        flat_logits = logits.reshape(-1, self.num_buckets)
+        flat_y = targets.reshape(-1, 1)
+        probs = F.softmax(flat_logits, dim=-1)
+        cdf = torch.cumsum(probs, dim=-1)  # [N, K]
+        centers = self.centers.to(dtype=flat_logits.dtype)[None, :]
+        widths = self.widths.to(dtype=flat_logits.dtype)[None, :]
+        indicator = (centers >= flat_y).to(dtype=flat_logits.dtype)
+        return ((cdf - indicator).pow(2) * widths).sum(dim=-1).mean()
+
+    def loss(
+        self,
+        logits: torch.Tensor,
+        targets: torch.Tensor,
+        crps_weight: float = 0.0,
+    ) -> torch.Tensor:
+        """Combined exact NLL + optional CRPS loss."""
+        nll = self.nll_loss(logits, targets)
+        if crps_weight > 0.0:
+            return nll + crps_weight * self.crps_loss(logits, targets)
+        return nll
+
+    @torch.no_grad()
+    def mean(self, logits: torch.Tensor) -> torch.Tensor:
+        """Posterior predictive mean E[Y] from bucket probabilities."""
+        probs = F.softmax(logits, dim=-1)
+        centers = self.centers.to(dtype=probs.dtype)
+        return (probs * centers).sum(dim=-1)
+
+    @torch.no_grad()
+    def quantile(self, logits: torch.Tensor, q: float) -> torch.Tensor:
+        """Exact piecewise-linear inverse CDF quantile q in (0, 1)."""
+        if not (0.0 < q < 1.0):
+            raise ValueError(f"Quantile q must be in (0, 1), got {q}")
+        orig_shape = logits.shape[:-1]
+        probs = F.softmax(logits.reshape(-1, self.num_buckets), dim=-1)
+        cdf = torch.cumsum(probs, dim=-1)  # [N, K]
+        cdf_prev = torch.cat([torch.zeros_like(cdf[:, :1]), cdf[:, :-1]], dim=-1)
+
+        idx = torch.searchsorted(cdf.contiguous(), torch.full((cdf.shape[0], 1), q, device=cdf.device, dtype=cdf.dtype))
+        idx = idx.clamp(0, self.num_buckets - 1)
+
+        c_hi = torch.gather(cdf, 1, idx).squeeze(1)
+        c_lo = torch.gather(cdf_prev, 1, idx).squeeze(1)
+        p_b = (c_hi - c_lo).clamp(min=1e-8)
+        frac = ((q - c_lo) / p_b).clamp(0.0, 1.0)
+
+        left = self.borders[idx.squeeze(1)].to(dtype=probs.dtype)
+        right = self.borders[idx.squeeze(1) + 1].to(dtype=probs.dtype)
+        val = left + frac * (right - left)
+        return val.view(orig_shape)
+
+    @torch.no_grad()
+    def credible_interval(self, logits: torch.Tensor, level: float = 0.90) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return (lower, upper) central credible interval for given coverage level."""
+        alpha = 0.5 * (1.0 - level)
+        return self.quantile(logits, alpha), self.quantile(logits, 1.0 - alpha)

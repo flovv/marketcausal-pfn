@@ -1,0 +1,55 @@
+# Stage 2 Curriculum: Realistic Marketing Worlds (20-70% of training)
+# Introduces pulsing offline flights, cross-channel collinearity, TVP drift,
+# synergy, controls, and experimental anchor tokens.
+name: prior_v2_realistic
+
+time_steps_min: 52
+time_steps_max: 208
+num_channels_min: 2
+num_channels_max: 10
+num_controls_min: 0
+num_controls_max: 5
+max_lag: 8
+
+# Baseline & noise
+seasonality_harmonics: 3
+holiday_spike_prob: 0.6
+structural_break_prob: 0.15
+structural_break_magnitude_min: 0.10
+structural_break_magnitude_max: 0.20
+student_t_noise_prob: 0.20
+student_t_df_min: 5.0
+student_t_df_max: 10.0
+noise_scale_min: 0.05
+noise_scale_max: 0.14
+heteroskedasticity_scale: 0.25
+
+# Spend processes
+pulsing_channel_prob: 0.45
+zero_inflation_min: 0.3
+zero_inflation_max: 0.75
+cross_channel_corr_strength: 0.55
+endogeneity_alpha: 1.0
+endogeneity_beta: 6.0
+endogeneity_enabled: true
+
+# Response mechanisms
+weibull_adstock_prob: 0.5
+logistic_saturation_prob: 0.5
+tvp_drift_prob: 0.35
+tvp_drift_std: 0.02
+synergy_prob: 0.25
+synergy_scale: 0.20
+
+# Stockouts & extremes
+stockout_prob: 0.05
+stockout_drop_min: 0.2
+stockout_drop_max: 0.5
+
+# Interventions & anchors
+num_queries: 32
+anchor_episode_prob: 0.50
+max_anchors: 2
+anchor_window_weeks: 4
+anchor_se_ratio_min: 0.05
+anchor_se_ratio_max: 0.30

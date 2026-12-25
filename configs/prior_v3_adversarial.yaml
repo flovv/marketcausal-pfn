@@ -1,0 +1,55 @@
+# Stage 3 Curriculum: Adversarial Sim-to-Real Stress (70-100% of training)
+# Strong endogeneity, collinearity, Student-t heavy tails, structural breaks,
+# stockouts, and TVP regime shifts.
+name: prior_v3_adversarial
+
+time_steps_min: 26
+time_steps_max: 208
+num_channels_min: 2
+num_channels_max: 12
+num_controls_min: 0
+num_controls_max: 6
+max_lag: 8
+
+# Baseline & noise
+seasonality_harmonics: 4
+holiday_spike_prob: 0.85
+structural_break_prob: 0.35
+structural_break_magnitude_min: 0.15
+structural_break_magnitude_max: 0.30
+student_t_noise_prob: 0.50
+student_t_df_min: 3.0
+student_t_df_max: 10.0
+noise_scale_min: 0.06
+noise_scale_max: 0.22
+heteroskedasticity_scale: 0.50
+
+# Spend processes
+pulsing_channel_prob: 0.55
+zero_inflation_min: 0.3
+zero_inflation_max: 0.8
+cross_channel_corr_strength: 0.80
+endogeneity_alpha: 1.8
+endogeneity_beta: 2.2
+endogeneity_enabled: true
+
+# Response mechanisms
+weibull_adstock_prob: 0.5
+logistic_saturation_prob: 0.5
+tvp_drift_prob: 0.45
+tvp_drift_std: 0.04
+synergy_prob: 0.30
+synergy_scale: 0.30
+
+# Stockouts & extremes
+stockout_prob: 0.25
+stockout_drop_min: 0.3
+stockout_drop_max: 0.85
+
+# Interventions & anchors
+num_queries: 32
+anchor_episode_prob: 0.50
+max_anchors: 2
+anchor_window_weeks: 4
+anchor_se_ratio_min: 0.04
+anchor_se_ratio_max: 0.35
