@@ -119,3 +119,37 @@ def test_tier3_runner_end_to_end(tmp_path: Path) -> None:
     assert "52w" in report["horizons"]
     assert "pfn" in report["horizons"]["26w"]
     assert "ridge_adstock" in report["horizons"]["26w"]
+
+
+def test_brand_search_stress_runner(tmp_path: Path) -> None:
+    from marketcausal_pfn.eval.run_brand_search_bench import run_brand_search_stress_test
+    from marketcausal_pfn.training.train import TrainConfig, train
+
+    ckpt_dir = tmp_path / "ckpt"
+    train(
+        TrainConfig(
+            total_steps=1,
+            batch_size=2,
+            warmup_steps=1,
+            log_every=1,
+            save_every=0,
+            config_dir=str(Path(__file__).resolve().parents[1] / "configs"),
+            output_dir=str(ckpt_dir),
+            seed=2,
+            device="cpu",
+            precision="fp32",
+            tiny=True,
+        )
+    )
+    rng = np.random.default_rng(3)
+    baseline = np.maximum(500.0 + 80.0 * np.sin(np.linspace(0, 6 * np.pi, 70)) + rng.normal(0, 15.0, 70), 50.0)
+    report = run_brand_search_stress_test(
+        checkpoint_path=ckpt_dir / "marketcausal_latest.pt",
+        real_baseline=baseline,
+        num_cases=2,
+        horizon_weeks=60,
+        seed=10,
+        device="cpu",
+    )
+    assert report["mean_brand_sales_corr"] > 0.5
+    assert "pfn_anchored" in report["brand_search_hallucination_mae"]

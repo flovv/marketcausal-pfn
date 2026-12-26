@@ -65,6 +65,8 @@ def evaluate_promo_alignment(
     """Compute acceptance gate metrics: Pearson correlation r and sign agreement."""
     p = np.asarray(predicted_lifts, dtype=float)
     d = np.asarray(did_lifts, dtype=float)
+    if p.size == 0 or d.size == 0:
+        return {"pearson_r": 0.0, "sign_agreement": 0.0, "mae": 0.0}
     if p.size < 2 or np.std(p) < 1e-8 or np.std(d) < 1e-8:
         corr = 0.0
     else:
