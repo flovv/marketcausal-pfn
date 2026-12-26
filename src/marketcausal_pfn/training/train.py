@@ -111,10 +111,11 @@ def _calibrate_riemann_borders(
     from marketcausal_pfn.scm_prior.generator import SyntheticSCMGenerator
 
     samples: list[np.ndarray] = []
-    per_stage = max(8, num_episodes // max(len(curriculum.stages), 1))
-    for i, stage in enumerate(curriculum.stages):
-        gen = SyntheticSCMGenerator(stage.config, seed=seed + 10_000 + i)
-        for _ in range(per_stage):
+    unique_cfgs = curriculum.all_unique_configs()
+    per_cfg = max(8, num_episodes // max(len(unique_cfgs), 1))
+    for i, pcfg in enumerate(unique_cfgs):
+        gen = SyntheticSCMGenerator(pcfg, seed=seed + 10_000 + i)
+        for _ in range(per_cfg):
             ep = gen.sample_episode()
             samples.append(ep["targets"])  # type: ignore[arg-type]
     all_y = np.concatenate(samples)

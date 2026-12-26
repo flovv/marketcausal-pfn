@@ -46,10 +46,11 @@ def test_replay_mixing_and_multiworker_loader() -> None:
 
     cur = PriorCurriculum.default_from_dir(CONFIG_DIR, replay=True)
     rng = np.random.default_rng(0)
-    names = {cur.sample_config_for_step(85, 100, rng).name for _ in range(100)}
-    # Phase 3 replay must include earlier stages with high probability over 100 draws
+    names = {cur.sample_config_for_step(85, 100, rng).name for _ in range(120)}
+    # Phase 3 replay must include adversarial sales, earlier stages, and Brand KPI worlds
     assert "prior_v3_adversarial" in names
-    assert len(names) >= 2
+    assert "prior_brand_kpi" in names
+    assert len(names) >= 3
 
     cfg_dict = cur.config_for_step(0, 100).to_dict()
     with MultiWorkerBatchLoader(batch_size=2, num_workers=2, prefetch_factor=1, base_seed=10) as loader:

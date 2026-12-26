@@ -1,4 +1,4 @@
-"""3-phase curriculum scheduler with replay mixing to prevent catastrophic forgetting."""
+"""3-phase curriculum scheduler with replay + Brand KPI mixing."""
 
 from __future__ import annotations
 
@@ -17,16 +17,16 @@ class CurriculumStage:
     start_frac: float
     end_frac: float
     config: PriorConfig
-    replay_probs: tuple[float, ...] = ()  # Probabilities over earlier stages (aligned with sorted stages)
+    mixture: tuple[tuple[PriorConfig, float], ...] = ()
 
 
 class PriorCurriculum:
-    """Selects the active synthetic SCM prior across training phases with optional replay.
+    """Selects the active synthetic SCM prior across training phases with replay + Brand KPI mixing.
 
-    Default schedule:
-      - Phase 1 (0-20%):   100% prior_v1_clean.yaml
-      - Phase 2 (20-70%):  85% prior_v2_realistic.yaml + 15% replay prior_v1_clean.yaml
-      - Phase 3 (70-100%): 75% prior_v3_adversarial.yaml + 15% prior_v2 + 10% prior_v1
+    Default schedule (when ``prior_brand_kpi.yaml`` is present):
+      - Phase 1 (0-20%):   100% prior_v1_clean
+      - Phase 2 (20-70%):  70% prior_v2_realistic + 15% prior_v1_clean + 15% prior_brand_kpi
+      - Phase 3 (70-100%): 60% prior_v3_adversarial + 15% prior_v2 + 10% prior_v1 + 15% prior_brand_kpi
     """
 
     def __init__(self, stages: list[CurriculumStage]) -> None:
@@ -35,17 +35,35 @@ class PriorCurriculum:
         self.stages = sorted(stages, key=lambda s: s.start_frac)
 
     @classmethod
-    def default_from_dir(cls, config_dir: str | Path = "configs", replay: bool = True) -> PriorCurriculum:
+    def default_from_dir(
+        cls,
+        config_dir: str | Path = "configs",
+        replay: bool = True,
+        include_brand_kpi: bool = True,
+    ) -> PriorCurriculum:
         d = Path(config_dir)
         v1 = PriorConfig.from_yaml(d / "prior_v1_clean.yaml")
         v2 = PriorConfig.from_yaml(d / "prior_v2_realistic.yaml")
         v3 = PriorConfig.from_yaml(d / "prior_v3_adversarial.yaml")
+        brand_path = d / "prior_brand_kpi.yaml"
+        brand = PriorConfig.from_yaml(brand_path) if (include_brand_kpi and brand_path.exists()) else None
+
+        if replay and brand is not None:
+            return cls(
+                [
+                    CurriculumStage(0.0, 0.20, v1, mixture=((v1, 1.0),)),
+                    CurriculumStage(0.20, 0.70, v2, mixture=((v1, 0.15), (v2, 0.70), (brand, 0.15))),
+                    CurriculumStage(
+                        0.70, 1.01, v3, mixture=((v1, 0.10), (v2, 0.15), (v3, 0.60), (brand, 0.15))
+                    ),
+                ]
+            )
         if replay:
             return cls(
                 [
-                    CurriculumStage(0.0, 0.20, v1, replay_probs=(1.0,)),
-                    CurriculumStage(0.20, 0.70, v2, replay_probs=(0.15, 0.85)),
-                    CurriculumStage(0.70, 1.01, v3, replay_probs=(0.10, 0.15, 0.75)),
+                    CurriculumStage(0.0, 0.20, v1, mixture=((v1, 1.0),)),
+                    CurriculumStage(0.20, 0.70, v2, mixture=((v1, 0.15), (v2, 0.85))),
+                    CurriculumStage(0.70, 1.01, v3, mixture=((v1, 0.10), (v2, 0.15), (v3, 0.75))),
                 ]
             )
         return cls(
@@ -55,6 +73,15 @@ class PriorCurriculum:
                 CurriculumStage(0.70, 1.01, v3),
             ]
         )
+
+    def all_unique_configs(self) -> list[PriorConfig]:
+        """Return all distinct PriorConfigs referenced across stages and mixtures."""
+        seen: dict[str, PriorConfig] = {}
+        for stage in self.stages:
+            seen.setdefault(stage.config.name, stage.config)
+            for cfg, _ in stage.mixture:
+                seen.setdefault(cfg.name, cfg)
+        return list(seen.values())
 
     def stage_index_for_step(self, step: int, total_steps: int) -> int:
         frac = step / max(total_steps, 1)
@@ -73,12 +100,12 @@ class PriorCurriculum:
         total_steps: int,
         rng: np.random.Generator,
     ) -> PriorConfig:
-        """Sample a PriorConfig using replay mixing weights when configured."""
+        """Sample a PriorConfig using stage mixture weights when configured."""
         idx = self.stage_index_for_step(step, total_steps)
         stage = self.stages[idx]
-        if not stage.replay_probs:
+        if not stage.mixture:
             return stage.config
-        probs = np.asarray(stage.replay_probs, dtype=np.float64)
+        probs = np.asarray([p for _, p in stage.mixture], dtype=np.float64)
         probs = probs / probs.sum()
-        chosen = int(rng.choice(len(probs), p=probs))
-        return self.stages[min(chosen, len(self.stages) - 1)].config
+        chosen = int(rng.choice(len(stage.mixture), p=probs))
+        return stage.mixture[chosen][0]
