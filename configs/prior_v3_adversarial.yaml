@@ -65,3 +65,4 @@ pantry_loading_prob: 0.30
 
 # v3 Brand-Search demand-harvesting mediator archetype
 brand_search_mediator_prob: 0.40
+binary_promo_channel_prob: 0.20

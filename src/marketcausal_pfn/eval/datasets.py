@@ -27,8 +27,16 @@ def load_dominicks_category(
     price_col: str = "PRICE",
     sale_col: str = "SALE",
     min_weeks: int = 104,
+    top_upcs: int | None = None,
+    promo_agg: str = "any",
 ) -> pl.DataFrame:
     """Aggregate Dominick's Finer Foods movement CSV into a Store x Week panel using DuckDB.
+
+    Args:
+        top_upcs: If set (e.g. 1 or 5), restrict to the top-K highest-volume UPCs in the
+            category so brand-level promo signals are not diluted by dozens of tail SKUs.
+        promo_agg: ``"any"`` (MAX binary indicator, default for backward compatibility) or
+            ``"share"`` (AVG continuous fraction of active UPCs on deal in [0, 1]).
 
     Maps Dominick's SALE codes:
       - 'B' -> bonus buy (`deal_B`)
@@ -41,22 +49,47 @@ def load_dominicks_category(
             f"Dominick's movement file not found: {path}. "
             "Download weekly scanner CSVs from the Chicago Booth Kilts Center."
         )
+    agg_fn = "AVG" if promo_agg == "share" else "MAX"
     con = duckdb.connect()
     try:
+        if top_upcs is not None and int(top_upcs) > 0:
+            upc_cte = f"""
+                top_sku AS (
+                    SELECT {upc_col} AS upc_id
+                    FROM read_csv_auto('{path.as_posix()}')
+                    WHERE {units_col} > 0 AND {price_col} > 0
+                    GROUP BY {upc_col}
+                    ORDER BY SUM(CAST({units_col} AS DOUBLE)) DESC
+                    LIMIT {int(top_upcs)}
+                ),
+                filtered AS (
+                    SELECT r.*
+                    FROM read_csv_auto('{path.as_posix()}') r
+                    INNER JOIN top_sku t ON r.{upc_col} = t.upc_id
+                    WHERE r.{units_col} >= 0 AND r.{price_col} > 0
+                ),
+            """
+            src_tbl = "filtered"
+        else:
+            upc_cte = ""
+            src_tbl = f"read_csv_auto('{path.as_posix()}')"
+
+        where_clause = "" if upc_cte else f"WHERE {units_col} >= 0 AND {price_col} > 0"
         query = f"""
-            WITH agg AS (
+            WITH {upc_cte}
+            agg AS (
                 SELECT
                     {store_col} AS store_id,
                     {week_col} AS week_id,
                     SUM(CAST({units_col} AS DOUBLE)) AS units,
                     SUM(CAST({units_col} AS DOUBLE) * CAST({price_col} AS DOUBLE))
                         / NULLIF(SUM(CAST({units_col} AS DOUBLE)), 0) AS avg_price,
-                    MAX(CASE WHEN UPPER(COALESCE({sale_col}, '')) = 'B' THEN 1.0 ELSE 0.0 END) AS deal_B,
-                    MAX(CASE WHEN UPPER(COALESCE({sale_col}, '')) = 'C' THEN 1.0 ELSE 0.0 END) AS deal_C,
-                    MAX(CASE WHEN UPPER(COALESCE({sale_col}, '')) = 'S' THEN 1.0 ELSE 0.0 END) AS deal_S,
+                    {agg_fn}(CASE WHEN UPPER(COALESCE({sale_col}, '')) = 'B' THEN 1.0 ELSE 0.0 END) AS deal_B,
+                    {agg_fn}(CASE WHEN UPPER(COALESCE({sale_col}, '')) = 'C' THEN 1.0 ELSE 0.0 END) AS deal_C,
+                    {agg_fn}(CASE WHEN UPPER(COALESCE({sale_col}, '')) = 'S' THEN 1.0 ELSE 0.0 END) AS deal_S,
                     COUNT(DISTINCT {upc_col}) AS active_upcs
-                FROM read_csv_auto('{path.as_posix()}')
-                WHERE {units_col} >= 0 AND {price_col} > 0
+                FROM {src_tbl}
+                {where_clause}
                 GROUP BY {store_col}, {week_col}
             ),
             valid_stores AS (

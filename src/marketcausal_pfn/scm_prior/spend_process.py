@@ -122,7 +122,11 @@ def generate_spend(
         level = float(np.exp(rng.uniform(0.5, 2.5)))  # varied raw brand budgets
         raw_s = level * np.exp(np.clip(vol * log_spend, -3.5, 3.5))
 
-        if rng.random() < cfg.pulsing_channel_prob:
+        if cfg.binary_promo_channel_prob > 0.0 and rng.random() < cfg.binary_promo_channel_prob:
+            is_pulsing[k] = True
+            p_zero = float(rng.uniform(max(0.50, cfg.zero_inflation_min), min(0.92, cfg.zero_inflation_max + 0.12)))
+            raw_s = _sample_semi_markov_mask(rng, num_steps, p_zero)
+        elif rng.random() < cfg.pulsing_channel_prob:
             is_pulsing[k] = True
             p_zero = float(rng.uniform(cfg.zero_inflation_min, cfg.zero_inflation_max))
             mask = _sample_semi_markov_mask(rng, num_steps, p_zero)

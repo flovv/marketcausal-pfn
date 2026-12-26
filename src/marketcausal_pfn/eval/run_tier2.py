@@ -25,15 +25,15 @@ from marketcausal_pfn.model.inference import MarketCausalPFNInference
 from marketcausal_pfn.model.network import MarketCausalPFN, ModelConfig
 
 
-def _find_contiguous_runs(binary: np.ndarray, min_len: int = 1, max_len: int = 6) -> list[tuple[int, int]]:
-    """Find contiguous active runs [start, end) where binary > 0.5."""
+def _find_contiguous_runs(series: np.ndarray, min_len: int = 1, max_len: int = 6, thresh: float = 0.05) -> list[tuple[int, int]]:
+    """Find contiguous active runs [start, end) where promo intensity > thresh."""
     runs: list[tuple[int, int]] = []
-    n = len(binary)
+    n = len(series)
     i = 0
     while i < n:
-        if binary[i] > 0.5:
+        if series[i] > thresh:
             j = i
-            while j < n and binary[j] > 0.5:
+            while j < n and series[j] > thresh:
                 j += 1
             if min_len <= (j - i) <= max_len:
                 runs.append((i, j))
@@ -50,10 +50,14 @@ def run_tier2_dominicks_benchmark(
     max_events: int = 40,
     min_weeks: int = 120,
     pre_window: int = 6,
+    top_upcs: int | None = 5,
+    promo_agg: str = "share",
     device: str = "cpu",
 ) -> dict[str, object]:
     """Run Tier 2 real retail panel DiD alignment benchmark on a Dominick's category CSV."""
-    panel = load_dominicks_category(movement_csv, min_weeks=min_weeks)
+    panel = load_dominicks_category(
+        movement_csv, min_weeks=min_weeks, top_upcs=top_upcs, promo_agg=promo_agg
+    )
 
     # Build aligned Store x Week matrices over the common dense week grid
     week_counts = panel.group_by("week_id").len().sort("len", descending=True)
@@ -207,6 +211,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("checkpoint", type=str)
     parser.add_argument("--movement-csv", type=str, default="data/dominicks/wsoa.csv")
     parser.add_argument("--promo-col", type=str, default="deal_S", choices=["deal_S", "deal_B", "deal_C"])
+    parser.add_argument("--top-upcs", type=int, default=5, help="Restrict to top-K highest-volume UPCs (0 = all).")
+    parser.add_argument("--promo-agg", type=str, default="share", choices=["share", "any"])
     parser.add_argument("--max-events", type=int, default=40)
     parser.add_argument("--device", type=str, default="cpu")
     parser.add_argument("--json-out", type=str, default="")
@@ -217,6 +223,8 @@ def main(argv: list[str] | None = None) -> None:
         movement_csv=args.movement_csv,
         promo_col=args.promo_col,
         max_events=args.max_events,
+        top_upcs=args.top_upcs if args.top_upcs > 0 else None,
+        promo_agg=args.promo_agg,
         device=args.device,
     )
     pm = report["pfn"]

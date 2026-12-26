@@ -76,6 +76,7 @@ class PriorConfig:
     lead_confound_prob: float = 0.35
     feedback_prob: float = 0.30
     pantry_loading_prob: float = 0.20
+    binary_promo_channel_prob: float = 0.0  # Discrete {0, 1} retail display/mailer/coupon flags
 
     # v3 Brand-Search demand-harvesting mediator archetype (default off for backward compat)
     brand_search_mediator_prob: float = 0.0
