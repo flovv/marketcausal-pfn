@@ -57,17 +57,19 @@ Every forecast ships with clear **50% and 90% confidence bands**. When you plug 
 
 ---
 
-## Proof So Far (`320,000` Practice Worlds · `15.6M` Parameters)
+## Proof So Far (`1,000,000` Practice Worlds · `15.6M` Parameters)
 
 Tested zero-shot on real weekly retail sales (`mmm_stan`, tens of millions in weekly revenue) with injected ground-truth media response:
 
-| Horizon | ROI Error vs. Ridge Baseline | Directional Accuracy | 90% Range Coverage | Error Drop After 1 Test |
+| Horizon | ROI Error vs. Ridge Baseline | Directional Accuracy | 90% Range Coverage | Anchor Endo MAE Δ |
 |---|---|---|---|---|
-| **26 weeks** *(cold start)* | **`131.8%`** vs. `567.0%` | **`100.0%`** | `100.0%` | **`−64.9%`** |
-| **52 weeks** *(1 year)* | **`64.7%`** vs. `202.3%` | **`100.0%`** | **`93.8%`** | **`−22.7%`** |
-| **156 weeks** *(3 years)* | **`54.5%`** vs. `260.5%` | **`100.0%`** | **`95.8%`** | **`−36.1%`** |
+| **26 weeks** *(cold start)* | **`71.9%`** vs. `204.4%` | **`100.0%`** | **`89.1%`** | **`−45.0%`** |
+| **52 weeks** *(1 year)* | **`71.3%`** vs. `218.4%` | **`100.0%`** | `82.8%` | `+29.3%` |
+| **156 weeks** *(3 years)* | **`60.8%`** vs. `173.3%` | **`100.0%`** | `81.2%` | **`−55.7%`** |
 
-Full 10-channel budget optimization runs in **`~80 ms` on CPU**. Real scanner-panel testing on **Dominick’s Finer Foods** (`wsoa.csv`, `78` stores × `208` weeks) cuts promotional lift error **2–3×** versus Ridge on flagship SKU display promos.
+On the **Brand-Search confounding stress test** (`r = 0.89`, true incremental lift = `$0`), V4 drops hallucinated lift from **`$260.9M` (Ridge)** to **`$15.6M` unanchored** (`90%` zero-in-CI90) and **`$4.9M` with one anchor test** (**`100%` zero-in-CI90**).
+
+Full 10-channel budget optimization runs in **`~80 ms` on CPU**. On real **Dominick’s Finer Foods** scanner data (`wsoa.csv`, flagship SKU, `78` stores × `208` weeks), V4 achieves **`r = +0.48`** on bonus buys (`MAE 12.9` vs. Ridge `13.9`) and **`r = +0.27`** on in-store displays (**`MAE 8.1`** vs. Ridge **`18.9`** / `r = −0.15`).
 
 ---
 
