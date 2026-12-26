@@ -62,3 +62,6 @@ missing_cell_prob: 0.04
 lead_confound_prob: 0.45
 feedback_prob: 0.40
 pantry_loading_prob: 0.30
+
+# v3 Brand-Search demand-harvesting mediator archetype
+brand_search_mediator_prob: 0.40

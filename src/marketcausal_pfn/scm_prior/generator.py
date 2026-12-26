@@ -113,6 +113,47 @@ class SyntheticSCMGenerator:
         response = sample_response_params(self.rng, spend_out.spend, baseline_med, cfg)
         activations, media_total = compute_media_contribution(spend_out.spend, response)
 
+        # Optional Brand-Search demand-harvesting mediator archetype:
+        # High correlation with Sales (via U_t + upper-funnel mediation), near-zero true incrementality.
+        if c >= 2 and cfg.brand_search_mediator_prob > 0.0 and self.rng.random() < cfg.brand_search_mediator_prob:
+            brand_ch = int(self.rng.integers(0, c))
+            candidates = [k for k in range(c) if k != brand_ch]
+            pulsing_cands = [k for k in candidates if spend_out.is_pulsing[k]]
+            pool = pulsing_cands if pulsing_cands else candidates
+            n_up = min(len(pool), int(self.rng.integers(1, 3)))
+            upper_chs = self.rng.choice(pool, size=n_up, replace=False)
+
+            upper_sig = np.mean(activations[:, upper_chs], axis=1).astype(np.float32)
+            u_std = float(np.std(upper_sig))
+            if u_std > cfg.eps:
+                upper_sig = (upper_sig - float(np.mean(upper_sig))) / u_std
+
+            # Real Brand Search harvests TOTAL realized demand (seasonality, holidays, trend, breaks, PR/TV buzz)
+            total_demand_raw = np.log(np.maximum(base.baseline + media_total, cfg.eps)).astype(np.float32)
+            td_std = float(np.std(total_demand_raw))
+            total_demand = (total_demand_raw - float(np.mean(total_demand_raw))) / (td_std + cfg.eps)
+
+            rho_u = float(self.rng.uniform(cfg.brand_search_demand_rho_min, cfg.brand_search_demand_rho_max))
+            gamma_m = float(self.rng.uniform(0.35, 1.0) * cfg.brand_search_mediation_strength)
+            noise_b = self.rng.normal(0.0, 1.0, size=t).astype(np.float32)
+            resid_w = float(np.sqrt(max(1.0 - min(rho_u**2, 0.95), 0.05)))
+            driver_b = rho_u * total_demand + gamma_m * upper_sig + resid_w * noise_b
+            vol_b = float(self.rng.uniform(0.35, 0.70))
+            level_b = float(np.exp(self.rng.uniform(0.8, 2.5)))
+            spend_out.spend[:, brand_ch] = (level_b * np.exp(np.clip(vol_b * driver_b, -3.5, 3.5))).astype(np.float32)
+
+            # Re-normalize brand channel spend scale and set spike-and-slab low/zero beta_t
+            nz_b = spend_out.spend[:, brand_ch][spend_out.spend[:, brand_ch] > cfg.eps]
+            response.channels[brand_ch].spend_scale = float(max(np.percentile(nz_b, 90), cfg.eps)) if nz_b.size else 1.0
+            if self.rng.random() < cfg.brand_search_zero_beta_prob:
+                response.channels[brand_ch].beta_t[:] = 0.0
+            else:
+                tiny_beta = float(baseline_med * self.rng.uniform(0.01, 0.08))
+                response.channels[brand_ch].beta_t[:] = tiny_beta
+
+            # Recompute factual activations & media_total with the mediated Brand-Search spend
+            activations, media_total = compute_media_contribution(spend_out.spend, response)
+
         price_effect = np.zeros(t, dtype=np.float32)
         price_norm = np.zeros(t, dtype=np.float32)
         if has_price:

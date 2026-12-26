@@ -77,6 +77,13 @@ class PriorConfig:
     feedback_prob: float = 0.30
     pantry_loading_prob: float = 0.20
 
+    # v3 Brand-Search demand-harvesting mediator archetype (default off for backward compat)
+    brand_search_mediator_prob: float = 0.0
+    brand_search_zero_beta_prob: float = 0.40
+    brand_search_demand_rho_min: float = 0.65
+    brand_search_demand_rho_max: float = 0.92
+    brand_search_mediation_strength: float = 0.55
+
     # Normalization constants
     eps: float = 1e-6
 
