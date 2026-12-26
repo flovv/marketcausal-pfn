@@ -14,6 +14,14 @@ A model can explain **98%** of last year and still waste next quarter’s budget
 
 `3–5× lower ROI error` · `−23% to −65% error after one test` · `~80 ms 10-channel budget plan`
 
+<p align="left">
+  <a href="assets/brand/marketcausal_launch.mp4">
+    <img alt="MarketCausal-PFN Launch Video (28s, 1080p with audio)" src="assets/brand/marketcausal_launch_preview.gif" width="720" />
+  </a>
+  <br />
+  <sub><em>28-second overview · <a href="assets/brand/marketcausal_launch.mp4">Watch full 1080p MP4 with sound</a></em></sub>
+</p>
+
 ---
 
 ## Three Truths Every Marketer Already Suspects
@@ -103,7 +111,7 @@ marketcausal-train --steps 62500 --batch-size 16 --lr 2e-4 --num-workers 2 --dev
 
 ```text
 marketcausal-pfn/
-├── assets/brand/              # Vector icons, light/dark lockups & BRAND.md guideline
+├── assets/brand/              # Vector icons, lockups, BRAND.md & launch video
 ├── configs/                   # Stage 1–3 sales curricula + prior_brand_kpi.yaml
 ├── notebooks/
 │   └── train_kaggle.ipynb     # Plug-and-play Kaggle GPU training & evaluation
