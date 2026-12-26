@@ -84,6 +84,11 @@ class PriorConfig:
     brand_search_demand_rho_max: float = 0.92
     brand_search_mediation_strength: float = 0.55
 
+    # Brand KPI / equity tracker dynamics (default off for sales MMM configs)
+    bounded_target: bool = False  # Compress target into [0, 100] % survey ceiling
+    target_missing_prob: float = 0.0  # Extra missingness on target Y only (e.g. monthly/bi-weekly waves)
+    rolling_smooth_window: int = 1  # Optional moving-average smoothing on observed Y (e.g. 4-week tracker)
+
     # Normalization constants
     eps: float = 1e-6
 

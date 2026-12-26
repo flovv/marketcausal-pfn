@@ -1,0 +1,68 @@
+# Brand KPI / Equity Tracker Prior (Awareness, Consideration, BrandIndex, Brand Search)
+# Long carryover memory (up to 24 weeks), bounded [0, 100] survey ceiling,
+# minimal holiday spikes, no pantry-loading dips, and sparse tracker wave missingness.
+name: prior_brand_kpi
+
+time_steps_min: 52
+time_steps_max: 208
+num_channels_min: 2
+num_channels_max: 10
+num_controls_min: 0
+num_controls_max: 4
+max_lag: 24
+
+# Smooth, persistent brand equity baseline + survey sampling noise
+seasonality_harmonics: 2
+holiday_spike_prob: 0.10
+structural_break_prob: 0.20
+structural_break_magnitude_min: 0.05
+structural_break_magnitude_max: 0.15
+student_t_noise_prob: 0.25
+student_t_df_min: 4.0
+student_t_df_max: 10.0
+noise_scale_min: 0.08
+noise_scale_max: 0.22
+heteroskedasticity_scale: 0.10
+
+# Upper-funnel heavy pulsing + moderate collinearity + low short-term endogeneity
+pulsing_channel_prob: 0.60
+zero_inflation_min: 0.30
+zero_inflation_max: 0.75
+cross_channel_corr_strength: 0.45
+endogeneity_alpha: 1.0
+endogeneity_beta: 5.0
+endogeneity_enabled: true
+
+# Slow Weibull delayed-peak build + saturation + gradual creative wear-out
+weibull_adstock_prob: 0.75
+logistic_saturation_prob: 0.40
+tvp_drift_prob: 0.35
+tvp_drift_std: 0.015
+synergy_prob: 0.25
+synergy_scale: 0.20
+
+# No retail stockouts
+stockout_prob: 0.0
+stockout_drop_min: 0.0
+stockout_drop_max: 0.0
+
+# Interventions & Brand Lift Study (BLS) anchors
+num_queries: 32
+active_query_prob: 0.85
+anchor_episode_prob: 0.50
+max_anchors: 2
+anchor_window_weeks: 6
+anchor_se_ratio_min: 0.10
+anchor_se_ratio_max: 0.40
+
+# Brand KPI specifics
+null_channel_prob: 0.20
+price_channel_prob: 0.0
+missing_cell_prob: 0.02
+lead_confound_prob: 0.15
+feedback_prob: 0.15
+pantry_loading_prob: 0.0
+brand_search_mediator_prob: 0.0
+bounded_target: true
+target_missing_prob: 0.25
+rolling_smooth_window: 1

@@ -167,12 +167,29 @@ class SyntheticSCMGenerator:
             elast = -float(self.rng.uniform(0.05, 0.30)) * baseline_med
             price_effect = elast * price_norm
 
-        y_raw = np.maximum(
-            base.baseline + base.control_effects + price_effect + media_total + base.noise,
-            0.0,
-        )
-        y_med, y_iqr = robust_target_stats(y_raw, cfg.eps)
-        y_norm = np.clip((y_raw - y_med) / y_iqr, -10.0, 10.0).astype(np.float32)
+        y_latent = base.baseline + base.control_effects + price_effect + media_total + base.noise
+        target_jacobian = 1.0
+        if cfg.bounded_target:
+            latent_center = float(np.median(y_latent))
+            latent_scale = max(float(np.std(y_latent)) * 1.5, cfg.eps)
+            logit_offset = float(self.rng.uniform(-1.4, 1.4))  # ~20% to ~80% baseline awareness
+            z = np.clip((y_latent - latent_center) / latent_scale + logit_offset, -12.0, 12.0)
+            p_raw = 1.0 / (1.0 + np.exp(-z))
+            y_raw = (100.0 * p_raw).astype(np.float32)
+            # Local dY/d(latent) converts latent do-lift into bounded [0, 100] percentage-point units
+            target_jacobian = float(np.mean(100.0 * p_raw * (1.0 - p_raw)) / latent_scale)
+        else:
+            y_raw = np.maximum(y_latent, 0.0).astype(np.float32)
+
+        y_obs_series = y_raw
+        if cfg.rolling_smooth_window > 1:
+            w = int(cfg.rolling_smooth_window)
+            kernel = np.ones(w, dtype=np.float32) / float(w)
+            padded = np.pad(y_raw, (w - 1, 0), mode="edge")
+            y_obs_series = np.convolve(padded, kernel, mode="valid").astype(np.float32)
+
+        y_med, y_iqr = robust_target_stats(y_obs_series, cfg.eps)
+        y_norm = np.clip((y_obs_series - y_med) / y_iqr, -10.0, 10.0).astype(np.float32)
 
         v_total = 1 + c + m + num_price
         x_obs = np.zeros((t, v_total), dtype=np.float32)
@@ -198,12 +215,20 @@ class SyntheticSCMGenerator:
             x_mask[drop] = False
             x_obs[drop] = 0.0
 
+        # Extra target-only missingness for sparse/monthly Brand KPI survey trackers
+        if cfg.target_missing_prob > 0.0:
+            drop_y = self.rng.random(t) < cfg.target_missing_prob
+            if drop_y.all():
+                drop_y[0] = False
+            x_mask[drop_y, 0] = False
+            x_obs[drop_y, 0] = 0.0
+
         interventions = sample_queries_and_anchors(
             rng=self.rng,
             spend=spend_out.spend,
             response=response,
             factual_media_total=media_total,
-            y_iqr=y_iqr,
+            y_iqr=y_iqr / max(target_jacobian, cfg.eps),
             cfg=cfg,
             factual_activations=activations,
         )

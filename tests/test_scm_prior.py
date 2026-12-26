@@ -103,3 +103,19 @@ def test_brand_search_mediator_archetype() -> None:
 
     assert float(np.median(max_y_corrs)) > 0.55
     assert float(np.median(min_lifts)) < 0.02
+
+
+def test_brand_kpi_prior_config_and_generation() -> None:
+    cfg = PriorConfig.from_yaml(CONFIG_DIR / "prior_brand_kpi.yaml")
+    assert cfg.max_lag == 24
+    assert cfg.bounded_target is True
+    assert cfg.target_missing_prob > 0.0
+
+    gen = SyntheticSCMGenerator(cfg, seed=314)
+    batch = gen.sample_batch(batch_size=4)
+    assert batch.x_obs.isfinite().all()
+    assert batch.targets.isfinite().all()
+    # Target column should have noticeably more missingness than media columns due to sparse survey waves
+    target_miss = float((~batch.x_mask[:, :, 0]).float().mean().item())
+    media_miss = float((~batch.x_mask[:, :, 1]).float().mean().item())
+    assert target_miss > media_miss + 0.10
