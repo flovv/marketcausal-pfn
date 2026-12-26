@@ -10,9 +10,9 @@
 
 A model can explain **98%** of last year and still waste next quarter’s budget.
 
-**MarketCausal-PFN** learns cause-and-effect from hundreds of thousands of simulated business worlds *before* it ever sees your data. Give it a brand’s weekly history and it tells you what actually drove the sale—**in under a second, with an honest range.**
+**MarketCausal-PFN** learns cause-and-effect from **one million** simulated business worlds *before* it ever sees your data. Give it a brand’s weekly history and it tells you what actually drove the sale—**in under a second, with an honest range.**
 
-`3–5× lower ROI error` · `−23% to −65% error after one test` · `~80 ms 10-channel budget plan`
+`~3× lower ROI error` · `100% Brand-Search CI90` · `~80 ms CPU budget plan` · **[V4 Weights on Hugging Face →](https://huggingface.co/fteschner/marketcausal-pfn)**
 
 <p align="left">
   <a href="assets/brand/marketcausal_launch.mp4">
@@ -81,6 +81,16 @@ uv pip install -e ".[dev,eval]"
 pytest   # 29 passing tests
 ```
 
+Download the pretrained **V4 (`1M`-episode)** weights from [Hugging Face](https://huggingface.co/fteschner/marketcausal-pfn):
+
+```python
+from huggingface_hub import hf_hub_download
+from marketcausal_pfn.model.inference import MarketCausalPredictor
+
+ckpt = hf_hub_download(repo_id="fteschner/marketcausal-pfn", filename="marketcausal_latest.pt")
+predictor = MarketCausalPredictor.from_checkpoint(ckpt, device="cpu")
+```
+
 Run the real-baseline benchmark (`mmm_stan`):
 
 ```bash
@@ -145,6 +155,11 @@ Guided by Japanese design principles (*Ma*, *Kanso*, *Shibui*, *Fukinsei*), bold
 
 ---
 
-## Status
+## Status & Honest Limitations
 
-Experimental. Version 3 (`320,000` practice worlds) is complete and benchmarked. **Version 4** (`1,000,000` practice worlds including Brand-Search mediation, Brand KPIs, and discrete retail promo levers) is currently training on Kaggle GPU.
+**Version 4 (`1,000,000` practice worlds · `15.6M` parameters)** is complete, benchmarked, and published on [Hugging Face (`fteschner/marketcausal-pfn`)](https://huggingface.co/fteschner/marketcausal-pfn) with full JSON evaluation reports.
+
+**Known gaps we are actively fixing for V5:**
+- **Bayesian MCMC benchmark:** Current Tier 2/3 baselines compare against Ridge + adstock; a live head-to-head against PyMC-Marketing NUTS is next.
+- **Collinearity widening:** Under extreme channel overlap (`ρ = 0.9`), 90% intervals now widen in the right direction (`+0.0064`), but not aggressively enough yet.
+- **Retail promo heavy tails:** On real Dominick’s scanner data, `90%` interval coverage (`22.5%–40.0%`) is still under-covered on sharp promotional unit jumps.
