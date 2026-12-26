@@ -1,0 +1,12 @@
+<svg width="520" height="96" viewBox="0 0 520 96" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect x="0" y="0" width="520" height="96" fill="#141413"/>
+  <g transform="translate(20, 16)">
+    <rect x="4" y="4" width="56" height="56" rx="12" fill="#F6F3EC"/>
+    <line x1="22" y1="16" x2="22" y2="48" stroke="#141413" stroke-width="5" stroke-linecap="square"/>
+    <path d="M22 44 C32 44, 34 20, 48 20" stroke="#141413" stroke-width="5" stroke-linecap="square"/>
+    <rect x="44" y="14" width="8" height="8" fill="#C83E2B"/>
+  </g>
+  <text x="104" y="59" fill="#F6F3EC" font-family="Inter, Helvetica Neue, Helvetica, Arial, sans-serif" font-size="38" font-weight="900" letter-spacing="-1.6">MarketCausal</text>
+  <rect x="372" y="34" width="54" height="26" stroke="#2C2C2A" stroke-width="1.5" fill="none"/>
+  <text x="399" y="51" text-anchor="middle" fill="#9A9488" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13" font-weight="600" letter-spacing="1.5">PFN</text>
+</svg>

@@ -1,93 +1,87 @@
-# MarketCausal-PFN
+<p align="left">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/marketcausal-lockup-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/brand/marketcausal-lockup-light.svg" />
+    <img alt="MarketCausal-PFN" src="assets/brand/marketcausal-lockup-light.svg" width="380" />
+  </picture>
+</p>
 
-**A fast, AI-powered Marketing Mix Model (MMM) that learns cause-and-effect before it ever sees your data.**
+# Most marketing models are great historians. We built a judge.
 
-Traditional marketing models often take hours to run, need years of clean history, and frequently mistake correlation for causation—for example, giving **Brand Search** credit for sales that would have happened anyway, or picking a model simply because it "fits the past" best.
+A model can explain **98%** of last year and still waste next quarter’s budget.
 
-**MarketCausal-PFN** takes a different approach. Instead of fitting a brand-new model from scratch for every advertiser, it is **pre-trained once on hundreds of thousands of simulated business worlds** where the true impact of every ad dollar is known. When you give it a real brand's weekly data, it estimates what actually drove sales—and recommends how to shift budgets—**in less than a second**.
+**MarketCausal-PFN** learns cause-and-effect from hundreds of thousands of simulated business worlds *before* it ever sees your data. Give it a brand’s weekly history and it tells you what actually drove the sale—**in under a second, with an honest range.**
 
----
-
-## Why Traditional MMM Often Gets It Wrong
-
-Recent marketing and AI research highlights three common traps that this project is built to solve:
-
-1. **Good fit does not equal true ROI.**
-   In real advertiser studies, two models can both fit historical sales almost identically (98%+ accuracy) yet disagree wildly on which channels actually work—sometimes by a factor of two or more ([Chen & Lim, 2026](https://arxiv.org/abs/2611.06111v3)). That is why MarketCausal-PFN is graded on **incremental lift** ("what happens if we turn a channel up or down?"), not just curve-fitting past sales.
-2. **Noisy tests can mislead just as much as no tests.**
-   Passing a geo-lift or holdout experiment into a model only helps if the model knows **how trustworthy** that test is. Every experiment you feed into MarketCausal-PFN includes its margin of error and receives an automatic **trust rating** (`HIGH`, `MODERATE`, or `LOW_NOISY_WARNING`), so strong tests override guesswork while noisy tests trigger a warning.
-3. **Brand Search and seasonal spikes steal credit.**
-   When people hear about a brand from TV, social media, or a holiday sale, they search for it and buy—causing Brand Search spend to rise right alongside revenue. This project explicitly teaches the model that high correlation does **not** automatically mean high incremental value, and widens its uncertainty range whenever the data alone cannot tell two channels apart.
+`3–5× lower ROI error` · `−23% to −65% error after one test` · `~80 ms 10-channel budget plan`
 
 ---
 
-## How It Works (In Plain English)
+## Three Truths Every Marketer Already Suspects
 
-- **Step 1 — Learn from Realistic Practice Worlds:** We generate realistic weekly marketing scenarios complete with seasonality, holiday spikes, promotions, price changes, disappearing channels, creative fatigue, and Brand Search that tracks overall demand.
-- **Step 2 — Ask "What If?" Instead of "What Happened?":** During training, the model practices answering concrete budget questions (*"What if we cut TV in half or raise Paid Search by 50%?"*) and checks its answers against the simulator's true hidden outcome.
-- **Step 3 — Stay Honest About Uncertainty:** Instead of giving a single overconfident ROI number, it gives a realistic **range** (50% and 90% confidence bands). When channels move together and can't be separated cleanly, the range widens automatically.
-- **Step 4 — Update Instantly With Real Tests & Optimize Budgets:** Plug in any geo-lift, holdout, or brand-lift study to update the model in milliseconds (no slow retraining), then reallocate budgets with built-in risk guardrails.
+### 1. Fit is cheap. Truth pays.
+Two models can both fit past sales almost identically and still disagree on your return on ad spend by more than **2×** ([Chen & Lim, 2026](https://arxiv.org/abs/2611.06111v3)). We grade every model on *incremental lift*—what happens when you turn a channel up or down—not on curve-fitting yesterday.
 
----
+### 2. Your Brand Search isn’t growing sales. It’s catching them.
+When TV, social, or a holiday sale sparks curiosity, people search your name and buy. Brand Search spend rises right alongside revenue, stealing credit from what actually created demand. MarketCausal-PFN is trained to distrust correlation—and to widen its range whenever two channels move too closely to tell apart.
 
-## What It Supports Today
-
-- **Sub-second scenario planning:** Instant zero-shot estimates of incremental lift and diminishing-returns curves (`<150 ms` per brand on CPU).
-- **Uncertainty-aware budget optimizer:** Smoothly reallocates spend across channels to maximize expected lift while penalizing high-uncertainty channels (`optimize_budget`).
-- **AI assistant / agent integration (MCP):** Ready-to-run `marketcausal-mcp` tool server so AI assistants can load brand data, run simulations, grade & apply geo-lift tests, and optimize budgets.
-- **Sales MMM + Brand KPI support:** Works for weekly revenue/units **and** includes a dedicated **Brand KPI** simulator preset (`prior_brand_kpi.yaml`) with up to 24-week memory, 0–100% survey ceilings, and sparse/monthly tracker waves.
-- **Real-data validation suite:** Loaders and benchmarks for Dominick's Finer Foods, Dunnhumby, Hillstrom Email RCT, Criteo Uplift, and the public `mmm_stan` weekly dataset.
+### 3. An estimate without a range is just a guess in a suit.
+Every forecast ships with clear **50% and 90% confidence bands**. When you plug in a real geo-lift, holdout, or brand-lift study, it updates in milliseconds *and* flags noisy tests automatically (`HIGH`, `MODERATE`, or `LOW_NOISY_WARNING`).
 
 ---
 
-## Early Benchmark Results (`320,000` Practice Worlds, `15.6M` Parameters)
+## How It Works
 
-Evaluated on real weekly retail baseline data (`mmm_stan`, tens of millions in weekly sales) with injected ground-truth media response:
-
-- **3–5× lower ROI error** than a standard regularized regression baseline (`54.5%` vs. `260.5%` median iROAS error on 3-year data; `64.7%` vs. `202.3%` on 1-year data).
-- **100% directional accuracy** and **93–96% honest range coverage** (90% confidence bands).
-- **Instant geo-lift learning:** Adding a single noisy holdout test cut error on a heavily confounded channel by **23% to 65%** in milliseconds with zero retraining.
-- **Full 10-channel budget optimization:** Solved in **`~80 ms` on CPU**.
+1. **Practice on realistic worlds.** Weekly simulations with seasonality, holiday spikes, promotions, price changes, creative fatigue, sparse brand surveys, and demand-chasing Brand Search.
+2. **Ask “what if?”—not “what happened?”.** Every training step tests a concrete budget change (*cut TV in half, raise Search by 50%*) against the simulator’s true hidden outcome.
+3. **Stay honest under uncertainty.** Wide ranges when data is ambiguous; tighter ranges when evidence is clear.
+4. **Update instantly with real tests.** Drop in a holdout or geo-lift result—no slow retraining required.
 
 ---
 
-## Project Layout
+## What You Get Today
 
-```text
-marketcausal-pfn/
-├── configs/
-│   ├── prior_v1_clean.yaml        # Stage 1: clean causal scenarios
-│   ├── prior_v2_realistic.yaml    # Stage 2: pulsing, collinearity, Brand Search mediation
-│   ├── prior_v3_adversarial.yaml  # Stage 3: heavy confounding, outliers, stockouts
-│   └── prior_brand_kpi.yaml       # Brand KPI preset (24-week memory, 0-100% ceiling, sparse waves)
-├── notebooks/
-│   └── train_kaggle.ipynb         # Ready-to-run Kaggle GPU training & evaluation notebook
-├── src/marketcausal_pfn/
-│   ├── scm_prior/                 # Realistic synthetic marketing-world simulator
-│   ├── model/                     # Core prediction model & uncertainty estimator
-│   ├── optimizer.py               # Uncertainty-aware budget allocation optimizer
-│   ├── mcp_server.py              # FastMCP agentic tool server + experiment trust ratings
-│   ├── training/                  # Training loop, multi-GPU support & checkpoint resume
-│   └── eval/                      # Benchmarks & sanity checks against real marketing data
-└── tests/                         # Automated checks (26 passing tests)
-```
+- **Sub-second scenario planning:** Zero-shot incremental lift and diminishing-returns curves (`<150 ms` per brand on CPU).
+- **Uncertainty-aware budget optimizer:** Smooth multi-channel reallocation with risk guardrails (`optimizer.py`).
+- **PyMC-Marketing & Google Meridian bridges:** Export tempered empirical-Bayes priors directly into `add_lift_test_measurements()` or `PriorDistribution(roi_m=...)` (`bridges.py`).
+- **AI assistant server (MCP):** 6 ready-to-use tools (`marketcausal-mcp`) with automatic uncertainty and noisy-test warnings.
+- **Sales MMM + Brand KPI support:** Dedicated **Brand KPI** preset (`prior_brand_kpi.yaml`) with up to 24-week memory, 0–100% survey ceilings, and sparse survey waves.
+- **Real-data validation suite:** Loaders and benchmarks for Dominick’s Finer Foods, Dunnhumby, Hillstrom Email RCT, Criteo Uplift, and `mmm_stan`.
+
+---
+
+## Proof So Far (`320,000` Practice Worlds · `15.6M` Parameters)
+
+Tested zero-shot on real weekly retail sales (`mmm_stan`, tens of millions in weekly revenue) with injected ground-truth media response:
+
+| Horizon | ROI Error vs. Ridge Baseline | Directional Accuracy | 90% Range Coverage | Error Drop After 1 Test |
+|---|---|---|---|---|
+| **26 weeks** *(cold start)* | **`131.8%`** vs. `567.0%` | **`100.0%`** | `100.0%` | **`−64.9%`** |
+| **52 weeks** *(1 year)* | **`64.7%`** vs. `202.3%` | **`100.0%`** | **`93.8%`** | **`−22.7%`** |
+| **156 weeks** *(3 years)* | **`54.5%`** vs. `260.5%` | **`100.0%`** | **`95.8%`** | **`−36.1%`** |
+
+Full 10-channel budget optimization runs in **`~80 ms` on CPU**. Real scanner-panel testing on **Dominick’s Finer Foods** (`wsoa.csv`, `78` stores × `208` weeks) cuts promotional lift error **2–3×** versus Ridge on flagship SKU display promos.
 
 ---
 
 ## Quickstart
 
-Install and verify:
-
 ```bash
 uv venv
 uv pip install -e ".[dev,eval]"
-pytest
+pytest   # 29 passing tests
 ```
 
 Run the real-baseline benchmark (`mmm_stan`):
 
 ```bash
 marketcausal-tier3 checkpoints/marketcausal_latest.pt --baseline-csv data/mmm_stan.csv
+```
+
+Run the Brand-Search confounding stress test or Dominick’s Tier 2 DiD benchmark:
+
+```bash
+marketcausal-brand-bench checkpoints/marketcausal_latest.pt --cases 10
+marketcausal-tier2 checkpoints/marketcausal_latest.pt --movement-csv data/dominicks/wsoa.csv --top-upcs 1 --promo-col deal_B
 ```
 
 Launch the AI assistant tool server (MCP):
@@ -97,7 +91,7 @@ uv pip install -e ".[mcp]"
 marketcausal-mcp --checkpoint checkpoints/marketcausal_latest.pt --device cpu
 ```
 
-Train on a GPU machine (or use [notebooks/train_kaggle.ipynb](notebooks/train_kaggle.ipynb) for free Kaggle `T4 x2`):
+Train on a GPU (or open [notebooks/train_kaggle.ipynb](notebooks/train_kaggle.ipynb) for free Kaggle `T4 x2`):
 
 ```bash
 marketcausal-train --steps 62500 --batch-size 16 --lr 2e-4 --num-workers 2 --device cuda --multi-gpu --output-dir checkpoints
@@ -105,9 +99,34 @@ marketcausal-train --steps 62500 --batch-size 16 --lr 2e-4 --num-workers 2 --dev
 
 ---
 
-## Research Foundation
+## Project Layout
 
-This project draws directly on four recent papers:
+```text
+marketcausal-pfn/
+├── assets/brand/              # Vector icons, light/dark lockups & BRAND.md guideline
+├── configs/                   # Stage 1–3 sales curricula + prior_brand_kpi.yaml
+├── notebooks/
+│   └── train_kaggle.ipynb     # Plug-and-play Kaggle GPU training & evaluation
+├── src/marketcausal_pfn/
+│   ├── scm_prior/             # Synthetic marketing & Brand KPI world simulator
+│   ├── model/                 # Permutation-invariant model & uncertainty head
+│   ├── optimizer.py           # Uncertainty-aware budget allocation optimizer
+│   ├── bridges.py             # PyMC-Marketing & Google Meridian prior exporters
+│   ├── mcp_server.py          # FastMCP server + experiment trust ratings
+│   ├── training/              # Curriculum, multi-GPU training & checkpoint resume
+│   └── eval/                  # Tier 2/3, Brand-Search & mmm_stan diagnostics
+└── tests/                     # 29 automated checks
+```
+
+---
+
+## Brand Identity
+
+Guided by Japanese design principles (*Ma*, *Kanso*, *Shibui*, *Fukinsei*), bold grotesque typography, and plain factual copywriting. Full palette, clearspace, and voice rules live in [assets/brand/BRAND.md](assets/brand/BRAND.md).
+
+---
+
+## Research Foundation
 
 - **Experimental RoAS Benchmarks Over Curve-Fitting:** [Chen & Lim (2026), *When Predictive Fit Misleads*](https://arxiv.org/abs/2611.06111v3)
 - **Interventional Time-Series Simulators:** [Thumm & Chen (2026), *CausalTimePrior*](https://arxiv.org/abs/2603.11090v3)
@@ -118,4 +137,4 @@ This project draws directly on four recent papers:
 
 ## Status
 
-Currently experimental. Version 3 (`320,000` practice worlds) has completed training and real-baseline benchmarking; Version 4 (`1,000,000` practice worlds including Brand-Search mediation) is queued on Kaggle GPU.
+Experimental. Version 3 (`320,000` practice worlds) is complete and benchmarked. **Version 4** (`1,000,000` practice worlds including Brand-Search mediation, Brand KPIs, and discrete retail promo levers) is currently training on Kaggle GPU.
