@@ -19,6 +19,7 @@ import numpy as np
 import polars as pl
 import torch
 
+from marketcausal_pfn.bridges import export_meridian_roi_priors, export_pymc_lift_priors
 from marketcausal_pfn.model.inference import InterventionEstimate, MarketCausalPFNInference
 from marketcausal_pfn.model.network import MarketCausalPFN, ModelConfig
 from marketcausal_pfn.optimizer import optimize_budget_allocation
@@ -262,6 +263,51 @@ class MarketCausalToolService:
         out["active_anchors"] = len(self._anchors_applied)
         return out
 
+    def export_mmm_priors(
+        self,
+        framework: str = "pymc",
+        t_start: int | None = None,
+        t_end: int | None = None,
+        temper_factor: float = 2.5,
+        channels: Sequence[str] | None = None,
+    ) -> dict[str, Any]:
+        """Export tempered empirical-Bayes priors for PyMC-Marketing or Google Meridian."""
+        inf = self._require_fitted()
+        ts = max(0, self._num_steps - 4) if t_start is None else int(t_start)
+        te = self._num_steps if t_end is None else int(t_end)
+        ch_list = list(self._spend_arrays.keys()) if channels is None else list(channels)
+        window_spend = {c: float(np.sum(self._spend_arrays[c][ts:te])) for c in ch_list}
+
+        fw = framework.lower().strip()
+        if fw in ("pymc", "pymc-marketing", "pymc_marketing"):
+            rows = export_pymc_lift_priors(
+                inference=inf,
+                channel_window_spend=window_spend,
+                t_start=ts,
+                t_end=te,
+                temper_factor=temper_factor,
+                as_polars=False,
+            )
+            return {
+                "framework": "pymc_marketing",
+                "t_start": ts,
+                "t_end": te,
+                "temper_factor": float(temper_factor),
+                "active_anchors": len(self._anchors_applied),
+                "lift_test_rows": rows,
+            }
+        if fw in ("meridian", "google_meridian", "google-meridian"):
+            out = export_meridian_roi_priors(
+                inference=inf,
+                channel_window_spend=window_spend,
+                t_start=ts,
+                t_end=te,
+                temper_factor=temper_factor,
+            )
+            out["active_anchors"] = len(self._anchors_applied)
+            return out
+        raise ValueError(f"Unsupported framework '{framework}'. Expected 'pymc' or 'meridian'.")
+
 
 def create_mcp_server(default_checkpoint: str = "", device: str = "cpu"):
     """Create a FastMCP server exposing MarketCausal-PFN tools for agentic clients."""
@@ -356,6 +402,23 @@ def create_mcp_server(default_checkpoint: str = "", device: str = "cpu"):
             min_mult=min_mult,
             max_mult=max_mult,
             risk_aversion=risk_aversion,
+            channels=channels,
+        )
+
+    @mcp.tool()
+    def export_mmm_priors(
+        framework: str = "pymc",
+        t_start: int | None = None,
+        t_end: int | None = None,
+        temper_factor: float = 2.5,
+        channels: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Export tempered empirical-Bayes priors for PyMC-Marketing ('pymc') or Google Meridian ('meridian')."""
+        return service.export_mmm_priors(
+            framework=framework,
+            t_start=t_start,
+            t_end=t_end,
+            temper_factor=temper_factor,
             channels=channels,
         )
 
