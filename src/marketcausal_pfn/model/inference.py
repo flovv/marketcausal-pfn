@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Sequence
 
 import numpy as np
 import torch
 
-from marketcausal_pfn.model.network import MarketCausalPFN
+from marketcausal_pfn.model.network import MarketCausalPFN, ModelConfig
 from marketcausal_pfn.scm_prior.generator import (
     ROLE_CONTROL,
     ROLE_MEDIA,
@@ -50,6 +51,22 @@ class MarketCausalPFNInference:
         self._t_mask: torch.Tensor | None = None
         self._v_type: torch.Tensor | None = None
         self._memory: torch.Tensor | None = None
+
+    @classmethod
+    def from_checkpoint(
+        cls,
+        checkpoint_path: str | Path,
+        device: str | torch.device = "cpu",
+    ) -> MarketCausalPFNInference:
+        """Load a trained MarketCausalPFN checkpoint directly for zero-shot inference."""
+        ckpt = torch.load(Path(checkpoint_path), map_location=device, weights_only=False)
+        model_cfg = ModelConfig(**ckpt["model_config"])
+        model = MarketCausalPFN(model_cfg)
+        state = ckpt["model_state_dict"]
+        if any(k.startswith("module.") for k in state):
+            state = {k.removeprefix("module."): v for k, v in state.items()}
+        model.load_state_dict(state)
+        return cls(model, device=device)
 
     def fit_arrays(
         self,
@@ -236,3 +253,8 @@ class MarketCausalPFNInference:
         ts = 0 if t_start is None else t_start
         te = min(self._num_steps, ts + 4) if t_end is None else t_end
         return self.do_batch([(channel, ts, te, float(m)) for m in multipliers])
+
+
+# Ergonomic alias used in README / Hugging Face / R reticulate examples
+MarketCausalPredictor = MarketCausalPFNInference
+
