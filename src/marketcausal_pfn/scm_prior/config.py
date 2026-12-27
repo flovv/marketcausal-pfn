@@ -90,6 +90,16 @@ class PriorConfig:
     target_missing_prob: float = 0.0  # Extra missingness on target Y only (e.g. monthly/bi-weekly waves)
     rolling_smooth_window: int = 1  # Optional moving-average smoothing on observed Y (e.g. 4-week tracker)
 
+    # v5 collinearity uncertainty, retail heavy-tail promos, and wide-SNR anchor precision weighting
+    collinear_twin_prob: float = 0.0  # Inject near-identical twin channels with anti-correlated beta splits
+    collinear_twin_rho_min: float = 0.88
+    collinear_twin_rho_max: float = 0.99
+    retail_promo_spike_prob: float = 0.0  # Heavy 1.5x-4.0x retail SKU promotional unit surges
+    retail_promo_mult_min: float = 1.5
+    retail_promo_mult_max: float = 4.0
+    anchor_noisy_prob: float = 0.0  # Fraction of anchors drawn from low-SNR / noisy regime
+    anchor_noisy_se_ratio_max: float = 1.50
+
     # Normalization constants
     eps: float = 1e-6
 

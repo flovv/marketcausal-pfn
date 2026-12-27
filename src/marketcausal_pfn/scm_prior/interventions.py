@@ -159,8 +159,12 @@ def sample_queries_and_anchors(
                 factual_activations=factual_activations,
             )
             true_lift_norm = true_lift / (eff_len * scale_y)
-            se_ratio = float(rng.uniform(cfg.anchor_se_ratio_min, cfg.anchor_se_ratio_max))
-            lift_se = max(abs(true_lift_norm) * se_ratio, 0.03)
+            if cfg.anchor_noisy_prob > 0.0 and rng.random() < cfg.anchor_noisy_prob:
+                se_ratio = float(rng.uniform(max(0.45, cfg.anchor_se_ratio_max), cfg.anchor_noisy_se_ratio_max))
+                lift_se = max(abs(true_lift_norm) * se_ratio, 0.15)
+            else:
+                se_ratio = float(rng.uniform(cfg.anchor_se_ratio_min, cfg.anchor_se_ratio_max))
+                lift_se = max(abs(true_lift_norm) * se_ratio, 0.03)
             lift_hat = float(rng.normal(true_lift_norm, lift_se))
             anchors[idx] = (ch_i, t_start / denom_t, (t_end - 1) / denom_t, anc_mult, lift_hat, lift_se)
             anchor_mask[idx] = True

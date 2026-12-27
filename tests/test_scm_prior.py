@@ -119,3 +119,57 @@ def test_brand_kpi_prior_config_and_generation() -> None:
     target_miss = float((~batch.x_mask[:, :, 0]).float().mean().item())
     media_miss = float((~batch.x_mask[:, :, 1]).float().mean().item())
     assert target_miss > media_miss + 0.10
+
+
+def test_v5_collinear_twin_channels() -> None:
+    cfg = PriorConfig(
+        time_steps_min=104,
+        time_steps_max=104,
+        num_channels_min=3,
+        num_channels_max=3,
+        num_controls_min=0,
+        num_controls_max=0,
+        price_channel_prob=0.0,
+        missing_cell_prob=0.0,
+        collinear_twin_prob=1.0,
+        collinear_twin_rho_min=0.90,
+        collinear_twin_rho_max=0.98,
+    )
+    gen = SyntheticSCMGenerator(cfg, seed=77)
+    max_pair_corrs = []
+    for _ in range(25):
+        ep = gen.sample_episode(num_steps=104, num_channels=3)
+        x = ep["x_obs"]
+        assert isinstance(x, np.ndarray)
+        assert np.isfinite(ep["targets"]).all()
+        corrs = []
+        for i in range(3):
+            for j in range(i + 1, 3):
+                s_i, s_j = x[:, 1 + i], x[:, 1 + j]
+                if np.std(s_i) > 1e-6 and np.std(s_j) > 1e-6:
+                    corrs.append(float(np.corrcoef(s_i, s_j)[0, 1]))
+        max_pair_corrs.append(max(corrs) if corrs else 0.0)
+    assert float(np.median(max_pair_corrs)) > 0.80
+
+
+def test_v5_retail_promo_prior_and_noisy_anchors() -> None:
+    cfg = PriorConfig.from_yaml(CONFIG_DIR / "prior_retail_promo.yaml")
+    assert cfg.retail_promo_spike_prob > 0.5
+    assert cfg.binary_promo_channel_prob > 0.5
+    assert cfg.anchor_noisy_prob > 0.0
+
+    gen = SyntheticSCMGenerator(cfg, seed=55)
+    batch = gen.sample_batch(batch_size=4)
+    assert batch.x_obs.isfinite().all()
+    assert batch.targets.isfinite().all()
+    assert batch.anchors.isfinite().all()
+
+    # Verify noisy anchors produce wider SEs than clean anchors
+    clean_cfg = PriorConfig(anchor_episode_prob=1.0, anchor_noisy_prob=0.0, max_anchors=2)
+    noisy_cfg = PriorConfig(anchor_episode_prob=1.0, anchor_noisy_prob=1.0, anchor_noisy_se_ratio_max=1.5, max_anchors=2)
+    b_clean = SyntheticSCMGenerator(clean_cfg, seed=12).sample_batch(batch_size=12)
+    b_noisy = SyntheticSCMGenerator(noisy_cfg, seed=12).sample_batch(batch_size=12)
+    clean_se = float(b_clean.anchors[:, :, 5][b_clean.anchor_mask].median().item())
+    noisy_se = float(b_noisy.anchors[:, :, 5][b_noisy.anchor_mask].median().item())
+    assert noisy_se > clean_se * 2.0
+

@@ -113,6 +113,34 @@ class SyntheticSCMGenerator:
         response = sample_response_params(self.rng, spend_out.spend, baseline_med, cfg)
         activations, media_total = compute_media_contribution(spend_out.spend, response)
 
+        # v5 Twin-channel collinearity stress: near-identical spend (rho in [0.88, 0.99])
+        # paired with an anti-correlated U-shaped Beta(0.5, 0.5) split of combined beta_t.
+        # Under observational equivalence, Bayes-optimal posteriors MUST widen CI90 unless anchored.
+        if c >= 2 and cfg.collinear_twin_prob > 0.0 and self.rng.random() < cfg.collinear_twin_prob:
+            ch_a, ch_b = (int(x) for x in self.rng.choice(c, size=2, replace=False))
+            s_a = spend_out.spend[:, ch_a]
+            s_b = spend_out.spend[:, ch_b]
+            std_a = float(np.std(s_a))
+            std_b = float(np.std(s_b))
+            if std_a > cfg.eps and std_b > cfg.eps:
+                rho_twin = float(self.rng.uniform(cfg.collinear_twin_rho_min, cfg.collinear_twin_rho_max))
+                z_a = (s_a - float(np.mean(s_a))) / std_a
+                z_b = (s_b - float(np.mean(s_b))) / std_b
+                z_mix = rho_twin * z_a + float(np.sqrt(max(1.0 - rho_twin**2, 1e-4))) * z_b
+                s_b_new = np.maximum(float(np.mean(s_b)) + std_b * z_mix, 0.0).astype(np.float32)
+                if float(np.sum(s_b_new)) > cfg.eps:
+                    spend_out.spend[:, ch_b] = s_b_new
+                    nz_b = s_b_new[s_b_new > cfg.eps]
+                    response.channels[ch_b].spend_scale = float(max(np.percentile(nz_b, 90), cfg.eps)) if nz_b.size else 1.0
+                    # Re-split combined effectiveness with U-shaped Beta(0.5, 0.5)
+                    beta_sum = response.channels[ch_a].beta_t + response.channels[ch_b].beta_t
+                    if float(np.max(beta_sum)) <= cfg.eps:
+                        beta_sum = np.full(t, float(baseline_med * 0.25), dtype=np.float32)
+                    w_split = float(self.rng.beta(0.5, 0.5))
+                    response.channels[ch_a].beta_t = (w_split * beta_sum).astype(np.float32)
+                    response.channels[ch_b].beta_t = ((1.0 - w_split) * beta_sum).astype(np.float32)
+                    activations, media_total = compute_media_contribution(spend_out.spend, response)
+
         # Optional Brand-Search demand-harvesting mediator archetype:
         # High correlation with Sales (via U_t + upper-funnel mediation), near-zero true incrementality.
         if c >= 2 and cfg.brand_search_mediator_prob > 0.0 and self.rng.random() < cfg.brand_search_mediator_prob:

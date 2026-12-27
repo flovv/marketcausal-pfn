@@ -40,6 +40,7 @@ class PriorCurriculum:
         config_dir: str | Path = "configs",
         replay: bool = True,
         include_brand_kpi: bool = True,
+        include_retail_promo: bool = True,
     ) -> PriorCurriculum:
         d = Path(config_dir)
         v1 = PriorConfig.from_yaml(d / "prior_v1_clean.yaml")
@@ -47,23 +48,28 @@ class PriorCurriculum:
         v3 = PriorConfig.from_yaml(d / "prior_v3_adversarial.yaml")
         brand_path = d / "prior_brand_kpi.yaml"
         brand = PriorConfig.from_yaml(brand_path) if (include_brand_kpi and brand_path.exists()) else None
+        retail_path = d / "prior_retail_promo.yaml"
+        retail = PriorConfig.from_yaml(retail_path) if (include_retail_promo and retail_path.exists()) else None
 
-        if replay and brand is not None:
-            return cls(
-                [
-                    CurriculumStage(0.0, 0.20, v1, mixture=((v1, 1.0),)),
-                    CurriculumStage(0.20, 0.70, v2, mixture=((v1, 0.15), (v2, 0.70), (brand, 0.15))),
-                    CurriculumStage(
-                        0.70, 1.01, v3, mixture=((v1, 0.10), (v2, 0.15), (v3, 0.60), (brand, 0.15))
-                    ),
-                ]
-            )
         if replay:
+            p2: list[tuple[PriorConfig, float]] = [(v1, 0.13)]
+            p3: list[tuple[PriorConfig, float]] = [(v1, 0.08), (v2, 0.15)]
+            extra_w = 0.0
+            if brand is not None:
+                p2.append((brand, 0.12))
+                p3.append((brand, 0.12))
+                extra_w += 0.12
+            if retail is not None:
+                p2.append((retail, 0.15))
+                p3.append((retail, 0.15))
+                extra_w += 0.15
+            p2.append((v2, round(1.0 - 0.13 - extra_w, 4)))
+            p3.append((v3, round(1.0 - 0.23 - extra_w, 4)))
             return cls(
                 [
                     CurriculumStage(0.0, 0.20, v1, mixture=((v1, 1.0),)),
-                    CurriculumStage(0.20, 0.70, v2, mixture=((v1, 0.15), (v2, 0.85))),
-                    CurriculumStage(0.70, 1.01, v3, mixture=((v1, 0.10), (v2, 0.15), (v3, 0.75))),
+                    CurriculumStage(0.20, 0.70, v2, mixture=tuple(p2)),
+                    CurriculumStage(0.70, 1.01, v3, mixture=tuple(p3)),
                 ]
             )
         return cls(

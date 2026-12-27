@@ -160,8 +160,9 @@ def evaluate_checkpoint(
 
     regimes: dict[str, dict[str, float]] = {}
     regime_names = ["prior_v1_clean", "prior_v2_realistic", "prior_v3_adversarial"]
-    if (Path(config_dir) / "prior_brand_kpi.yaml").exists():
-        regime_names.append("prior_brand_kpi")
+    for extra in ("prior_brand_kpi", "prior_retail_promo"):
+        if (Path(config_dir) / f"{extra}.yaml").exists():
+            regime_names.append(extra)
     for name in regime_names:
         cfg = PriorConfig.from_yaml(Path(config_dir) / f"{name}.yaml")
         regimes[name] = evaluate_regime(model, untrained, cfg, num_batches=num_batches, batch_size=batch_size)

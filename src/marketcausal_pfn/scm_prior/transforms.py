@@ -129,6 +129,12 @@ def sample_response_params(
             p2 = float(rng.uniform(0.55, 1.0) if rng.random() < 0.65 else rng.uniform(1.0, 2.4))
 
         beta_base = 0.0 if is_null[k] else float(baseline_median * target_total_share * raw_weights[k] * 2.2)
+        if (
+            not is_null[k]
+            and cfg.retail_promo_spike_prob > 0.0
+            and rng.random() < cfg.retail_promo_spike_prob
+        ):
+            beta_base *= float(rng.uniform(cfg.retail_promo_mult_min, cfg.retail_promo_mult_max))
 
         # Optional TVP drift (random walk or piecewise regime shift)
         beta_t = np.full(num_steps, beta_base, dtype=np.float32)

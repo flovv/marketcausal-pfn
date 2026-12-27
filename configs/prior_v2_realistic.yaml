@@ -66,3 +66,9 @@ pantry_loading_prob: 0.20
 # v3 Brand-Search demand-harvesting mediator archetype
 brand_search_mediator_prob: 0.25
 binary_promo_channel_prob: 0.15
+
+# v5 collinearity uncertainty, retail heavy-tail promos, and wide-SNR anchors
+collinear_twin_prob: 0.25
+retail_promo_spike_prob: 0.10
+anchor_noisy_prob: 0.25
+anchor_noisy_se_ratio_max: 1.40
