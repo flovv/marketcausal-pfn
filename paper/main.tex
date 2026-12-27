@@ -54,6 +54,17 @@ Inspired by Prior-Data Fitted Networks (PFNs) for tabular data \citep{hollmann20
   \item \textbf{Open artifacts:} Code, MIT-licensed R/Python API, PyMC-Marketing/Meridian prior bridges, FastMCP tool server, and pretrained weights on Hugging Face.
 \end{itemize}
 
+\section{Related Work}
+
+\paragraph{Advertising incrementality and endogenous spend.}
+Large-scale field experiments consistently show that observational attribution overstates media effectiveness because spend targets high-intent consumers or rises ahead of anticipated demand \citep{blake2015consumer,gordon2019comparison,gordon2023close}. Meanwhile, the low signal-to-noise ratio of advertising relative to organic revenue variance makes purely observational effect recovery fragile \citep{lewis2015unfavorable}. Geo-experiments \citep{vaver2011geo} remain the primary aggregate causal remedy, yet running continuous tests across every channel is operationally expensive.
+
+\paragraph{Bayesian, automated, and neural MMM.}
+Modern MMM builds on carryover (adstock) and diminishing-returns (Hill or logistic saturation) specifications introduced by \citet{jin2017bayesian}, alongside hierarchical geo-level extensions \citep{sun2017geolevel} and identification diagnostics \citep{chan2017challenges}. Industry-standard libraries—including Meta's Robyn \citep{runge2023robyn}, Google's Meridian backed by ROAS-reparameterized Bayesian priors \citep{zhang2024calibration}, and PyMC-Marketing \citep{pymcmarketing2026}—fit parameters from scratch per brand. Recent extensions explore neural response architectures \citep{mulc2025nnn}, constrained demand--marketing interaction estimators \citep{wong2026demand}, and structural estimation directly from geo-experimental time series \citep{heusch2026structural}. Critically, \citet{chen2026predictive} prove that predictive fit ($R^2$) carries minimal information about true incremental RoAS, while \citet{heusch2026synthetic} releases an endogenous weekly benchmark demonstrating how algorithmic bidding inflates standard observational MMM paid-search ROAS above $10\times$.
+
+\paragraph{Prior-Data Fitted Networks and causal foundation models.}
+PFNs train a Transformer once on synthetic draws from a prior distribution to approximate the exact posterior predictive distribution in a single forward pass \citep{muller2022transformers}, achieving strong small-data performance in tabular prediction \citep{hollmann2023tabpfn,hollmann2025tabpfn}. Recent causal extensions—\textsc{CausalPFN} \citep{balazadeh2025causalpfn}, \textsc{Do-PFN} \citep{robertson2025dopfn}, and interventional tabular foundation models \citep{petrovic2026ipfn}—supervise Transformers on known simulated interventions rather than observational prediction. In temporal settings, \textsc{CausalTimePrior} \citep{thumm2026causaltimeprior} formalizes synthetic interventional time-series SCMs, \textsc{TCPFN} \citep{talupula2026tcpfn} adds panel reliability signals, and \textsc{MTS-CFM} \citep{balik2026mtscfm} forecasts multivariate trajectories under planned action sequences. MarketCausal-PFN bridges these two literatures by constructing a \emph{marketing-specific} interventional prior (adstock, saturation, pulsing, Brand-Search mediation, discrete retail promos, and Brand KPIs) paired with in-context geo-experiment anchor tokens.
+
 \section{Method: Amortized Causal MMM via Synthetic SCM Priors}
 
 \subsection{First Principles}
