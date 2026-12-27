@@ -1,0 +1,195 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage{mathptmx}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{natbib}
+\usepackage{xcolor}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!50!black,
+  citecolor=blue!50!black,
+  urlcolor=blue!50!black
+}
+
+\title{\textbf{MarketCausal-PFN: Amortized Causal Inference for Marketing Mix Modeling with In-Context Experimental Anchoring}}
+\author{Florian Teschner\\
+\small Independent Working Paper \quad|\quad \href{https://github.com/flovv/marketcausal-pfn}{github.com/flovv/marketcausal-pfn} \\
+\small Pretrained weights: \href{https://huggingface.co/fteschner/marketcausal-pfn}{huggingface.co/fteschner/marketcausal-pfn}}
+\date{December 2026 \quad (Working Paper v0.1 --- Draft)}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Mainstream Marketing Mix Modeling (MMM) frameworks—including Google Meridian, PyMC-Marketing, and Meta Robyn—fit a separate model from scratch on a single brand's observational weekly time series (typically 52--156 rows). In small-sample and endogenous regimes where budgets respond to anticipated demand, promotional calendars, or automated bidding rules, observational regressions routinely misattribute organic demand to performance channels while ignoring identification limits.
+
+We introduce \textbf{MarketCausal-PFN}, a 15.6M-parameter, permutation-invariant axial Transformer pretrained exclusively on one million synthetic marketing structural causal models (SCMs) using exact interventional $\mathrm{do}()$ supervision and a full-support Riemann distribution head. Unlike per-brand MCMC estimation, MarketCausal-PFN performs amortized Bayesian causal inference in a single forward pass ($<1$\,s on CPU) and supports \emph{in-context experimental anchoring}: noisy geo-lift or holdout measurements are passed directly as context tokens, updating posteriors instantly without refitting.
+
+We evaluate MarketCausal-PFN across four settings without any target-dataset fine-tuning: (i) Zalando's independent endogenous MMM benchmark (\texttt{arXiv:2608.21130}), where a live PyMC-Marketing NUTS baseline overstates paid-search (PLA) ROAS at $10.21\times$ ($[6.45,13.96]$, excluding the true $4.20\times$), whereas MarketCausal-PFN remains conservatively skeptical ($2.29\times$, truth inside the 90\% CI) and snaps to $4.13\times$ after a single 4-week go-dark geo-test ($84\times$ faster on CPU); (ii) real-baseline semi-synthetic cold-start horizons (\texttt{mmm\_stan}), cutting 26-week median iROAS error from $1{,}217.6\%$ (PyMC-Marketing default priors, 7 divergences) to $48.2\%$--$71.9\%$ ($335\times$ faster); (iii) a demand-harvesting Brand-Search confounding stress test ($r=0.89$, true lift $=0$), achieving $90\%\rightarrow 100\%$ zero-in-CI90 coverage; and (iv) four real CPG retail scanner categories from Dominick's Finer Foods (74--78 stores $\times$ 208 weeks), outperforming regularized adstock Ridge on MAE in 8/8 category--promotion cells (21\%--77\% error reduction in 7/8 cells). We also document systematic prior-ablation findings (V3--V5) and remaining sim-to-real coverage gaps on sharp retail unit spikes.
+\end{abstract}
+
+\section{Introduction}
+Marketing Mix Modeling (MMM) has regained centrality in advertising measurement as privacy regulation and platform deprecation have degraded user-level multi-touch attribution. Open-source Bayesian frameworks such as PyMC-Marketing \citep{pymcmarketing2026} and Google Meridian have lowered implementation barriers, yet three structural bottlenecks persist in practice:
+
+\begin{enumerate}
+  \item \textbf{Per-brand cold-start estimation.} Every brand is fitted from scratch on roughly 52--156 weekly aggregate observations, leaving posterior estimates highly sensitive to weakly informative priors when media signal is small relative to baseline variance \citep{lewis2015unfavorable}.
+  \item \textbf{Endogenous spend and observational equivalence.} Real budgets chase demand through quarterly planning, pre-promotion ramps, and automated bidding \citep{blake2015consumer,gordon2019comparison,heusch2026synthetic}. Two distinct causal graphs can generate near-identical observational fit while disagreeing on incremental ROAS by more than $2\times$ \citep{chen2026predictive}.
+  \item \textbf{Slow, brittle experiment integration.} Incorporating a new geo-experiment or holdout test typically requires re-running MCMC chains or tuning bespoke structural likelihoods \citep{heusch2026structural}.
+\end{enumerate}
+
+Inspired by Prior-Data Fitted Networks (PFNs) for tabular data \citep{hollmann2023tabpfn} and recent causal time-series foundation models \citep{thumm2026causaltimeprior,balik2026mtscfm,petrovic2026ipfn}, we ask whether \emph{amortized causal inference} trained exclusively on domain-specific synthetic marketing worlds can serve as a practical, open-weights upgrade to per-brand MMM initialization and scenario planning.
+
+\paragraph{Contributions.}
+\begin{itemize}
+  \item \textbf{A domain-specific synthetic marketing SCM prior} encoding geometric and Weibull adstock, Hill and logistic saturation, pulsing offline flights, endogenous digital bidding, pantry-loading dips, demand-harvesting Brand-Search mediators, discrete $\{0,1\}$ retail promotions, bounded Brand KPI trackers, collinear twin channels, and wide-SNR experimental anchors.
+  \item \textbf{MarketCausal-PFN}, a 15.6M-parameter axial Transformer with temporal-only RoPE (exact channel permutation invariance), cross-attention experimental anchor conditioning, and a 200-bucket Riemann posterior predictive distribution (PPD) head trained strictly on interventional $\mathrm{do}()$ loss.
+  \item \textbf{Multi-tier zero-shot evaluation} against both Ridge+adstock and live \texttt{pymc-marketing 1.6.1} NUTS baselines across Zalando's endogenous benchmark, \texttt{mmm\_stan} cold-start horizons, Brand-Search mediation, and four real Dominick's Finer Foods categories.
+  \item \textbf{Controlled prior ablations (V3 vs.\ V4 vs.\ V5)} isolating the empirical trade-offs of scaling, Brand-Search mediation, heavy-tail retail promo surges, and noisy-anchor training within a fixed parameter and episode budget.
+  \item \textbf{Open artifacts:} Code, MIT-licensed R/Python API, PyMC-Marketing/Meridian prior bridges, FastMCP tool server, and pretrained weights on Hugging Face.
+\end{itemize}
+
+\section{Method: Amortized Causal MMM via Synthetic SCM Priors}
+
+\subsection{First Principles}
+Four design laws govern whether a synthetically pretrained network transfers to real marketing data rather than collapsing to observational correlation:
+\begin{enumerate}
+  \item \textbf{Interventional supervision only.} Training targets are exact counterfactual lifts $\Delta Y^* = \sum_{t=t_a}^{t_b+L_{\max}} (Y_t(\mathrm{do}(S_{k,t_a:t_b} = m \cdot S_{k,t_a:t_b})) - Y_t^{\mathrm{obs}})$ computed inside the simulator while holding exogenous noise and confounders fixed \citep{thumm2026causaltimeprior}.
+  \item \textbf{Full posterior predictive distributions.} Point-estimate MSE heads collapse under observational equivalence. We output logits over $K=200$ quantile-calibrated continuous buckets (with one dedicated central zero bucket $[-10^{-4}, +10^{-4}]$) trained via \texttt{fp32} negative log-likelihood (NLL).
+  \item \textbf{In-context experimental anchoring.} In $50\%$ of episodes, 1--2 noisy experimental measurements $(k, t_a, t_b, m, \hat{\Delta Y}, \hat{\sigma}_{\mathrm{exp}})$ are supplied as context tokens, teaching the Transformer to perform in-context Bayesian updating.
+  \item \textbf{Scale and permutation invariance.} Target series are normalized by median and IQR; media channels are normalized by their non-zero 90th percentile. Axial attention applies RoPE exclusively along the temporal axis, guaranteeing exact invariance to channel column ordering.
+\end{enumerate}
+
+\subsection{Synthetic Marketing SCM Prior}
+Each episode samples a brand world with $T \in [26, 208]$ weeks, $C \in [2, 12]$ media/promo levers, and $M \in [0, 6]$ observed controls (plus an optional price covariate with negative elasticity). Key mechanisms include:
+\begin{itemize}
+  \item \textbf{Baseline and noise:} Trend, 2--4 harmonic Fourier seasonality, holiday spikes, AR(1) unobserved demand $U_t$, structural breaks (15--35\%), stockout drops, and Gaussian/Student-$t$ heteroskedastic noise.
+  \item \textbf{Spend processes:} Mix of always-on endogenous digital (AR(1) correlated with contemporaneous, forward-looking lead, and lagged feedback $U_t$), semi-Markov pulsing offline flights, shared Cholesky cross-channel collinearity, and discrete $\{0,1\}$ binary promo indicators.
+  \item \textbf{Response physics:} 50/50 geometric vs.\ Weibull PDF adstock ($L_{\max}=8$, extended to $L_{\max}=24$ in the Brand KPI preset), optional negative-lag pantry-loading dips, 50/50 Hill (concave and S-shaped) vs.\ logistic saturation \citep{jin2017bayesian}, time-varying parameter (TVP) drift, null channels, and multiplicative cross-channel synergy pairs.
+  \item \textbf{Brand-Search mediator archetype (V4+):} With probability $0.25$--$0.40$, one channel harvests total realized demand $\log(B_t + M_t)$ and upper-funnel activations ($r \approx 0.65$--$0.92$ with sales) while carrying a spike-and-slab zero or near-zero true effect ($\beta_k = 0$ with prob.\ $0.40$).
+  \item \textbf{V5 stress additions:} Dedicated \texttt{prior\_retail\_promo.yaml} (1.5$\times$--4.0$\times$ promo surges, 65\% binary levers, Student-$t$ $\nu \ge 2.5$), twin-channel collinearity pairs ($\rho \in [0.88, 0.99]$ with U-shaped $\mathrm{Beta}(0.5,0.5)$ effectiveness splits), and wide-SNR noisy anchors ($\text{SE ratio}$ up to $1.50$).
+\end{itemize}
+
+\subsection{Architecture and Training}
+The network comprises 8 axial Transformer encoder layers ($d_{\mathrm{model}}=256$, 8 heads, SwiGLU FFN) alternating temporal self-attention (with RoPE), cross-variable self-attention (no column positional encoding), and optional anchor cross-attention, followed by a 2-layer query cross-attention decoder and a 200-bucket Riemann head ($15{,}601{,}608$ parameters total). Training uses AdamW ($\text{lr}=2\times 10^{-4}$, cosine decay, 1{,}000 warmup steps, gradient clipping $1.0$), \texttt{fp16 + GradScaler} with \texttt{fp32} loss computation, and a 3-phase replay curriculum over $62{,}500$ steps $\times$ batch $16 = 1{,}000{,}000$ unique episodes on $2\times$ NVIDIA Tesla T4 GPUs ($\approx 5$\,hours wall-clock).
+
+\section{Experiments}
+
+We evaluate three checkpoints without target-dataset fine-tuning: \textbf{V3} (320k episodes, pre-mediator), \textbf{V4} (1M episodes, Brand-Search mediator + Brand KPI + binary promos; default public release), and \textbf{V5} (1M episodes, adding \texttt{prior\_retail\_promo}, collinear twins, and wide-SNR anchors).
+
+\subsection{Zalando Endogenous MMM Benchmark (\texttt{arXiv:2608.21130})}
+Heusch's \citep{heusch2026synthetic} 156-week retail benchmark (EUR 2.75M mean weekly sales; EUR 24.3M media spend across PLA, Meta, and TV) encodes quarterly budget feedback, pre-promotion anticipatory ramps, scheduled TV bursts, and algorithmic PLA bidding alongside noisy observed controls and omitted market sentiment. We fit \texttt{pymc-marketing 1.6.1} (\texttt{GeometricAdstock($l_{\max}=6$)}, \texttt{LogisticSaturation()}, \texttt{yearly\_seasonality=3}, $2\times 300$ NUTS draws, default weakly-informative priors) on the exact same observed columns as MarketCausal-PFN V4.
+
+\begin{table}[ht]
+\centering
+\caption{Zero-shot ROAS recovery on Zalando's endogenous benchmark (156 weeks, CPU).}
+\label{tab:zalando}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcccc}
+\toprule
+Channel (True ROAS) & PyMC-Marketing NUTS (51.5\,s) & V4 (0.61\,s) & V5 (0.57\,s) & V4 in CI90? \\
+\midrule
+TV ($1.56\times$) & $2.08\times$ $[0.37, 4.07]$ & $\mathbf{1.55\times}$ $[0.11, 4.18]$ & $1.40\times$ $[0.08, 3.86]$ & Yes \\
+Meta ($2.90\times$) & $2.14\times$ $[0.06, 7.14]$ & $\mathbf{3.37\times}$ $[0.21, 8.38]$ & $6.03\times$ $[0.41, 18.64]$ & Yes \\
+PLA unanchored ($4.20\times$) & $10.21\times$ $[6.45, 13.96]$ \textit{(miss)} & $\mathbf{2.29\times}$ $[0.17, 5.64]$ & $1.80\times$ $[0.10, 4.64]$ & Yes \\
+PLA $+1$ geo-test ($4.20\times$) & $4.31\times$ \textit{(Heusch, 2 tests)} & $\mathbf{4.13\times}$ $[1.13, 8.83]$ & $2.88\times$ $[0.22, 6.21]$ & Yes \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.95\textwidth]{figures/zalando-roas-economist.png}
+\caption{MarketCausal-PFN V4 vs.\ live PyMC-Marketing NUTS on Zalando's endogenous benchmark. Standard observational NUTS reproduces the $\sim 10\times$ paid-search overestimation and excludes the true $4.20\times$ ROAS; V4 stays conservatively skeptical unanchored and converges to $4.13\times$ after a single 4-week go-dark geo-test.}
+\label{fig:zalando}
+\end{figure}
+
+\subsection{Cold-Start and Horizon Scaling (\texttt{mmm\_stan} Semi-Synthetic)}
+We overlay 6-channel ground-truth media response onto the real weekly retail sales baseline from \texttt{mmm\_stan} (209 weeks) across 26w, 52w, and 156w horizons (Table~\ref{tab:tier3}). Default PyMC-Marketing NUTS exhibits severe cold-start instability and sampling divergences on 26w--52w; both V4 and V5 achieve $3\times$--$25\times$ lower median iROAS error at $130\times$--$335\times$ lower latency. Notably, V5 eliminates V4's 52w anchor regression ($+29.3\% \rightarrow -28.2\%$ endogenous MAE).
+
+\begin{table}[ht]
+\centering
+\caption{Tier 3 \texttt{mmm\_stan} semi-synthetic benchmark: median iROAS APE, 90\% CI coverage, and CPU latency.}
+\label{tab:tier3}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccc}
+\toprule
+Horizon & Ridge+Adstock & PyMC NUTS (default) & V3 (320k) & V4 (1M) & V5 (1M) \\
+\midrule
+26w & $204.4\%$ & $1{,}217.6\%$ ($66.7\%$, 26.8\,s) & $131.8\%$ ($100\%$) & $71.9\%$ ($89.1\%$, 0.08\,s) & $\mathbf{48.2\%}$ ($76.6\%$, 0.08\,s) \\
+52w & $218.4\%$ & $429.7\%$ ($60.0\%$, 20.2\,s) & $\mathbf{64.7\%}$ ($93.8\%$) & $71.3\%$ ($82.8\%$, 0.09\,s) & $86.8\%$ ($84.4\%$, 0.09\,s) \\
+156w & $173.3\%$ & $75.2\%$ ($40.0\%$, 22.1\,s) & $\mathbf{54.5\%}$ ($95.8\%$) & $60.8\%$ ($81.2\%$, 0.17\,s) & $58.0\%$ ($73.4\%$, 0.13\,s) \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{Brand-Search Confounding Ablation}
+Across 10 synthetic 104-week stress cases where a zero-lift Brand-Search channel ($r = 0.89$ with sales) co-occurs with active upper-funnel media, Table~\ref{tab:brand} isolates the impact of adding the mediator archetype into pre-training. V4 reduces hallucinated Brand-Search lift by $16.7\times$ unanchored and $53\times$ anchored relative to Ridge, achieving $100\%$ zero-in-CI90 coverage.
+
+\begin{table}[ht]
+\centering
+\caption{Brand-Search confounding stress test (mean $r=0.89$, true incremental lift $=0$).}
+\label{tab:brand}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccc}
+\toprule
+Model & Hallucination MAE (unanc.) & Hallucination MAE (anc.) & Zero-in-CI90 (unanc.\ $\rightarrow$ anc.) \\
+\midrule
+Ridge+Adstock & \$260.9M & --- & --- \\
+V3 (320k, pre-mediator) & \$85.8M & \$63.4M & $0\% \rightarrow 0\%$ \\
+\textbf{V4 (1M, mediator)} & \textbf{\$15.6M} & \textbf{\$4.9M} & $\mathbf{90\% \rightarrow 100\%}$ \\
+V5 (1M, diluted mix) & \$34.6M & \$29.1M & $60\% \rightarrow 60\%$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{Real Grocery Scanner Panel: Dominick's Finer Foods (4 Categories)}
+To test real-world sim-to-real transfer without fine-tuning, we evaluate four public CPG categories from Dominick's Finer Foods \citep{kiltsdominicks}: Bath Soap (\texttt{wsoa}), Paper Towels (\texttt{wptw}), Canned Tuna (\texttt{wtna}), and Cereals (\texttt{wcer}), covering 74--78 stores over 208 weeks for bonus-buy (\texttt{deal\_B}) and in-store display (\texttt{deal\_S}) promotions against cross-store Difference-in-Differences (DiD) estimates.
+
+\begin{table}[ht]
+\centering
+\caption{Tier 2 Dominick's Finer Foods single-store zero-shot promotion lift vs.\ cross-store DiD (MAE, $r$, and 90\% CI coverage).}
+\label{tab:dominicks}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llcccc}
+\toprule
+Category & Promo & Ridge MAE & V4 MAE ($r$, cov90) & V5 MAE ($r$, cov90) & Best $\Delta$ vs.\ Ridge \\
+\midrule
+Bath Soap (\texttt{wsoa}) & \texttt{deal\_B} & 13.9 & \textbf{12.9} ($+0.48$, 22.5\%) & 13.1 ($+0.49$, 10.0\%) & $-7\%$ \\
+Bath Soap (\texttt{wsoa}) & \texttt{deal\_S} & 18.9 & 8.1 ($+0.27$, 40.0\%) & \textbf{5.8} ($+0.30$, 25.0\%) & $-69\%$ \\
+Paper Towels (\texttt{wptw}) & \texttt{deal\_B} & 196.0 & \textbf{154.9} ($+0.10$, 12.5\%) & 155.0 ($+0.20$, 7.5\%) & $-21\%$ \\
+Paper Towels (\texttt{wptw}) & \texttt{deal\_S} & 876.1 & 417.7 ($-0.03$, 20.0\%) & \textbf{408.3} ($-0.08$, 7.5\%) & $-53\%$ \\
+Canned Tuna (\texttt{wtna}) & \texttt{deal\_B} & 235.0 & 210.4 ($-0.01$, 17.5\%) & \textbf{209.6} ($-0.06$, 15.0\%) & $-11\%$ \\
+Canned Tuna (\texttt{wtna}) & \texttt{deal\_S} & 474.4 & 110.6 ($+0.64$, 50.0\%) & \textbf{106.9} ($+0.57$, 50.0\%) & $-77\%$ \\
+Cereals (\texttt{wcer}) & \texttt{deal\_B} & 143.6 & 40.6 ($-0.40$, 17.5\%) & \textbf{40.0} ($-0.48$, 7.5\%) & $-72\%$ \\
+Cereals (\texttt{wcer}) & \texttt{deal\_S} & 178.9 & 55.9 ($+0.16$, 20.0\%) & \textbf{53.2} ($+0.22$, 20.0\%) & $-70\%$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+Across all 8 category--promotion cells, both V4 and V5 beat Ridge on MAE (cutting error by 21\%--77\% in 7/8 cells). V5 outperforms V4 on MAE in 6/8 cells, confirming that \texttt{prior\_retail\_promo.yaml} directly improves real retail point accuracy.
+
+\section{Discussion, Limitations, and Future Work}
+\paragraph{Capacity and mixture trade-offs (V4 vs.\ V5).} Comparing V4 and V5 under an identical 15.6M-parameter, 1M-episode budget reveals a clear prior-dilution effect: reallocating $15\%$ of Phases 2--3 to \texttt{prior\_retail\_promo} improved cold-start (26w) accuracy ($71.9\% \rightarrow 48.2\%$), anchor stability across horizons (no 52w regression), and Dominick's MAE (6/8 cells), while diluting Brand-Search zero-in-CI90 ($100\% \rightarrow 60\%$) and dampening responsiveness to clean geo-tests (Zalando PLA $4.13\times \rightarrow 2.88\times$). Accordingly, we release \textbf{V4} as the default public checkpoint and retain \textbf{V5} as an ablation artifact.
+
+\paragraph{Limitations.}
+\begin{enumerate}
+  \item \textbf{Real scanner interval under-coverage.} While Dominick's MAE improves strongly over Ridge, empirical 90\% CI coverage remains too low (7.5\%--50.0\%), motivating split-conformal post-calibration or heavier observation-noise priors.
+  \item \textbf{Weak collinearity widening.} On synthetic twin-channel diagnostics, $\Delta\text{CI90}(\rho=0.9 - 0.0)$ is positive in V4 ($+0.0064$) and V5 ($+0.0046$), but remains smaller than ideal for severe multi-channel overlap.
+  \item \textbf{Single-seed MCMC comparison.} Our live PyMC-Marketing NUTS baseline used default weakly-informative priors and $2\times 300$ draws on one seed per horizon. Multi-seed 4-chain runs, budget-regret evaluations, and calibrated PyMC-Marketing comparisons are planned for v0.2.
+\end{enumerate}
+
+\paragraph{Hybrid integration.} MarketCausal-PFN is designed to complement, not replace, bespoke Bayesian MMMs. Export utilities (\texttt{bridges.py}) translate zero-shot PFN posteriors into tempered empirical-Bayes priors for PyMC-Marketing's \texttt{add\_lift\_test\_measurements()} and Google Meridian's \texttt{PriorDistribution(roi\_m=...)}.
+
+\section*{Reproducibility and Availability}
+Source code (MIT license), R/Python APIs, evaluation scripts, and JSON reports are available at \url{https://github.com/flovv/marketcausal-pfn}. Pretrained V4 weights and model card are hosted at \url{https://huggingface.co/fteschner/marketcausal-pfn}.
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}

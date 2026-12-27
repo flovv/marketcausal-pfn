@@ -210,6 +210,7 @@ What a pretrained causal foundation model *does* upgrade is the baseline we star
 
 ### Resources
 
+- **Working paper (PDF):** [MarketCausal-PFN: Amortized Causal Inference for MMM](https://github.com/flovv/marketcausal-pfn/blob/main/paper/marketcausal_pfn_working_paper.pdf)
 - **Code, R/Python API & PyMC/Meridian bridges:** [github.com/flovv/marketcausal-pfn](https://github.com/flovv/marketcausal-pfn)
 - **Pretrained weights & JSON benchmark reports:** [huggingface.co/fteschner/marketcausal-pfn](https://huggingface.co/fteschner/marketcausal-pfn)
 - **Zalando endogenous MMM benchmark:** Heusch, N. (2026). *A Synthetic Benchmark Dataset with Endogenous Marketing Spend for Validating Marketing Mix Models*. [arXiv:2608.21130](https://arxiv.org/abs/2608.21130) | [github.com/niklas-heusch/mmm-materials](https://github.com/niklas-heusch/mmm-materials)
