@@ -119,6 +119,7 @@ class AxialTransformerBlock(nn.Module):
         rope: RotaryEmbedding,
         anc_tokens: torch.Tensor | None = None,  # [B, N_anc, D]
         anc_mask: torch.Tensor | None = None,  # [B, N_anc] bool
+        anc_gate: torch.Tensor | None = None,  # [B] optional bounded precision gate in [0, 1]
     ) -> torch.Tensor:
         b, t, v, d = h.shape
 
@@ -155,7 +156,10 @@ class AxialTransformerBlock(nn.Module):
             )
             hq = self.norm_anc(h).reshape(b, t * v, d)
             out_a = self.attn_anc(hq, anc_tokens, key_valid_mask=safe_anc_mask, rope=None)
-            out_a = out_a.view(b, t, v, d) * has_anc[:, None, None, None].to(dtype=h.dtype)
+            gate = has_anc.to(dtype=h.dtype)
+            if anc_gate is not None:
+                gate = gate * anc_gate.to(dtype=h.dtype)
+            out_a = out_a.view(b, t, v, d) * gate[:, None, None, None]
             h = h + out_a
 
         # 4. SwiGLU FFN

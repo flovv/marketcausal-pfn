@@ -44,6 +44,8 @@ class TrainConfig:
     use_bf16: bool = True  # Kept for backward compatibility when precision="auto"
     resume: str = ""  # Optional checkpoint path to resume training from
     multi_gpu: bool = False  # Wrap forward with nn.DataParallel when >1 CUDA device available
+    anchor_encoder_version: str = "v1"  # "v1" (legacy) or "v2_precision" (bounded precision gate)
+    anchor_se_scale: float = 0.25
     tiny: bool = False
 
 
@@ -135,6 +137,8 @@ def train(cfg: TrainConfig) -> dict[str, float]:
     scaler = torch.amp.GradScaler("cuda", enabled=use_scaler)
 
     model_cfg = ModelConfig.tiny() if cfg.tiny else ModelConfig()
+    model_cfg.anchor_encoder_version = cfg.anchor_encoder_version
+    model_cfg.anchor_se_scale = cfg.anchor_se_scale
     start_step = 0
     resume_ckpt = None
     if cfg.resume:
@@ -282,6 +286,19 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument("--resume", type=str, default="", help="Optional path to checkpoint .pt to resume from.")
     parser.add_argument("--multi-gpu", action="store_true", help="Use nn.DataParallel across multiple CUDA GPUs (e.g., Kaggle T4 x2).")
+    parser.add_argument(
+        "--anchor-encoder",
+        type=str,
+        default="v1",
+        choices=["v1", "v2_precision"],
+        help="AnchorEncoder architecture: v1 (legacy log SE) or v2_precision (bounded precision gate).",
+    )
+    parser.add_argument(
+        "--anchor-se-scale",
+        type=float,
+        default=0.25,
+        help="Reference SE scale (normalized IQR units) for v2_precision AnchorEncoder.",
+    )
     parser.add_argument("--tiny", action="store_true", help="Use tiny model preset (CPU smoke test).")
     parser.add_argument("--smoke-test", action="store_true", help="Run a fast 5-step CPU smoke test.")
     args = parser.parse_args(argv)
@@ -301,6 +318,8 @@ def main(argv: list[str] | None = None) -> None:
             device="cpu",
             precision="fp32",
             use_bf16=False,
+            anchor_encoder_version=args.anchor_encoder,
+            anchor_se_scale=args.anchor_se_scale,
             tiny=True,
         )
     else:
@@ -320,6 +339,8 @@ def main(argv: list[str] | None = None) -> None:
             precision=args.precision,
             resume=args.resume,
             multi_gpu=args.multi_gpu,
+            anchor_encoder_version=args.anchor_encoder,
+            anchor_se_scale=args.anchor_se_scale,
             tiny=args.tiny,
         )
 

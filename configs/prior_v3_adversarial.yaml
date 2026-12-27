@@ -72,3 +72,6 @@ collinear_twin_prob: 0.35
 retail_promo_spike_prob: 0.20
 anchor_noisy_prob: 0.35
 anchor_noisy_se_ratio_max: 1.50
+anchor_uninformative_prob: 0.15
+anchor_uninformative_se_min: 0.30
+anchor_uninformative_se_max: 15.0

@@ -86,15 +86,27 @@ class AnchorEncoder(nn.Module):
     at `var_idx` rather than embedding the raw integer index.
     """
 
-    def __init__(self, d_model: int) -> None:
+    def __init__(self, d_model: int, version: str = "v1", se_scale: float = 0.25) -> None:
         super().__init__()
+        if version not in ("v1", "v2_precision"):
+            raise ValueError(f"Unknown AnchorEncoder version: {version!r}")
+        self.version = version
+        self.se_scale = float(se_scale)
+        in_dim = 6 if version == "v2_precision" else 5
         self.scalar_proj = nn.Sequential(
-            nn.Linear(5, d_model),  # [t_start_norm, t_end_norm, multiplier, lift_hat, log_se]
+            nn.Linear(in_dim, d_model),
             nn.GELU(),
             nn.Linear(d_model, d_model),
         )
         self.var_proj = nn.Linear(d_model, d_model)
         self.norm = nn.LayerNorm(d_model)
+
+    def precision_weights(self, anchors: torch.Tensor) -> torch.Tensor:
+        """Bounded precision weights in (0, 1] for experimental anchors [B, N_anc]."""
+        if self.version != "v2_precision":
+            return torch.ones(anchors.shape[:2], device=anchors.device, dtype=anchors.dtype)
+        se_scaled = anchors[:, :, 5].clamp(min=1e-4) / self.se_scale
+        return 1.0 / (1.0 + se_scaled * se_scaled)
 
     def forward(
         self,
@@ -110,9 +122,16 @@ class AnchorEncoder(nn.Module):
         t_start = anchors[:, :, 1]
         t_end = anchors[:, :, 2]
         mult = anchors[:, :, 3]
-        lift_hat = anchors[:, :, 4]
-        lift_se = torch.log(anchors[:, :, 5].clamp(min=1e-4))
-        feats = torch.stack([t_start, t_end, mult, lift_hat, lift_se], dim=-1)
+        if self.version == "v2_precision":
+            lift_hat = torch.asinh(anchors[:, :, 4])
+            se_scaled = anchors[:, :, 5].clamp(min=1e-4) / self.se_scale
+            prec = 1.0 / (1.0 + se_scaled * se_scaled)
+            log1p_se = torch.log1p(se_scaled).clamp(max=4.0)
+            feats = torch.stack([t_start, t_end, mult, lift_hat, prec, log1p_se], dim=-1)
+        else:
+            lift_hat = anchors[:, :, 4]
+            lift_se = torch.log(anchors[:, :, 5].clamp(min=1e-4))
+            feats = torch.stack([t_start, t_end, mult, lift_hat, lift_se], dim=-1)
         return self.norm(self.scalar_proj(feats) + self.var_proj(col_emb))
 
 

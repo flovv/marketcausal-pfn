@@ -33,6 +33,8 @@ class ModelConfig:
     num_roles: int = 5
     dropout: float = 0.0
     max_seq_len: int = 512
+    anchor_encoder_version: str = "v1"
+    anchor_se_scale: float = 0.25
 
     @classmethod
     def tiny(cls) -> ModelConfig:
@@ -61,7 +63,11 @@ class MarketCausalPFN(nn.Module):
 
         self.cell_encoder = CellInputEncoder(c.d_model, num_roles=c.num_roles)
         self.rope = RotaryEmbedding(c.d_model // c.num_heads, max_seq_len=c.max_seq_len)
-        self.anchor_encoder = AnchorEncoder(c.d_model)
+        self.anchor_encoder = AnchorEncoder(
+            c.d_model,
+            version=c.anchor_encoder_version,
+            se_scale=c.anchor_se_scale,
+        )
         self.query_encoder = QueryEncoder(c.d_model)
 
         self.backbone = nn.ModuleList(
@@ -102,15 +108,28 @@ class MarketCausalPFN(nn.Module):
         h = self.cell_encoder(x_obs, x_mask, v_type)
 
         anc_tokens: torch.Tensor | None = None
+        anc_gate: torch.Tensor | None = None
         if anchors is not None and anchor_mask is not None and anchor_mask.any():
             # Permutation-invariant column summary using masked mean over valid time steps
             t_w = t_mask.to(dtype=h.dtype)
             t_w = t_w / t_w.sum(dim=-1, keepdim=True).clamp(min=1.0)
             var_summary = torch.einsum("bt,btvd->bvd", t_w, h)
             anc_tokens = self.anchor_encoder(anchors, var_summary)
+            if self.cfg.anchor_encoder_version == "v2_precision":
+                prec = self.anchor_encoder.precision_weights(anchors)
+                prec_valid = torch.where(anchor_mask, prec, torch.zeros_like(prec))
+                anc_gate = prec_valid.max(dim=-1).values
 
         for block in self.backbone:
-            h = block(h, t_mask, v_mask, self.rope, anc_tokens=anc_tokens, anc_mask=anchor_mask)
+            h = block(
+                h,
+                t_mask,
+                v_mask,
+                self.rope,
+                anc_tokens=anc_tokens,
+                anc_mask=anchor_mask,
+                anc_gate=anc_gate,
+            )
         return self.backbone_norm(h)
 
     def decode_queries(

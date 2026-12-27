@@ -99,6 +99,10 @@ class PriorConfig:
     retail_promo_mult_max: float = 4.0
     anchor_noisy_prob: float = 0.0  # Fraction of anchors drawn from low-SNR / noisy regime
     anchor_noisy_se_ratio_max: float = 1.50
+    # v6 uninformative-anchor regime (wide log-uniform SE in normalized IQR units)
+    anchor_uninformative_prob: float = 0.0
+    anchor_uninformative_se_min: float = 0.30
+    anchor_uninformative_se_max: float = 15.0
 
     # Normalization constants
     eps: float = 1e-6
