@@ -116,6 +116,7 @@ class SyntheticSCMGenerator:
         # v5 Twin-channel collinearity stress: near-identical spend (rho in [0.88, 0.99])
         # paired with an anti-correlated U-shaped Beta(0.5, 0.5) split of combined beta_t.
         # Under observational equivalence, Bayes-optimal posteriors MUST widen CI90 unless anchored.
+        twin_chs: set[int] = set()
         if c >= 2 and cfg.collinear_twin_prob > 0.0 and self.rng.random() < cfg.collinear_twin_prob:
             ch_a, ch_b = (int(x) for x in self.rng.choice(c, size=2, replace=False))
             s_a = spend_out.spend[:, ch_a]
@@ -139,12 +140,14 @@ class SyntheticSCMGenerator:
                     w_split = float(self.rng.beta(0.5, 0.5))
                     response.channels[ch_a].beta_t = (w_split * beta_sum).astype(np.float32)
                     response.channels[ch_b].beta_t = ((1.0 - w_split) * beta_sum).astype(np.float32)
+                    twin_chs = {ch_a, ch_b}
                     activations, media_total = compute_media_contribution(spend_out.spend, response)
 
         # Optional Brand-Search demand-harvesting mediator archetype:
         # High correlation with Sales (via U_t + upper-funnel mediation), near-zero true incrementality.
         if c >= 2 and cfg.brand_search_mediator_prob > 0.0 and self.rng.random() < cfg.brand_search_mediator_prob:
-            brand_ch = int(self.rng.integers(0, c))
+            brand_pool = [k for k in range(c) if k not in twin_chs] or list(range(c))
+            brand_ch = int(self.rng.choice(brand_pool))
             candidates = [k for k in range(c) if k != brand_ch]
             pulsing_cands = [k for k in candidates if spend_out.is_pulsing[k]]
             pool = pulsing_cands if pulsing_cands else candidates
