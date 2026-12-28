@@ -49,7 +49,7 @@ stockout_drop_max: 0.85
 # Interventions & anchors
 num_queries: 32
 active_query_prob: 0.85
-anchor_episode_prob: 0.50
+anchor_episode_prob: 0.60
 max_anchors: 2
 anchor_window_weeks: 4
 anchor_se_ratio_min: 0.04
@@ -64,14 +64,14 @@ feedback_prob: 0.40
 pantry_loading_prob: 0.30
 
 # v3 Brand-Search demand-harvesting mediator archetype
-brand_search_mediator_prob: 0.40
+brand_search_mediator_prob: 0.45
 binary_promo_channel_prob: 0.20
 
-# v5 collinearity uncertainty, retail heavy-tail promos, and wide-SNR anchors
+# v5-v7 collinearity uncertainty, retail heavy-tail promos, and balanced-SNR anchors
 collinear_twin_prob: 0.35
 retail_promo_spike_prob: 0.20
-anchor_noisy_prob: 0.35
+anchor_noisy_prob: 0.15
 anchor_noisy_se_ratio_max: 1.50
-anchor_uninformative_prob: 0.15
+anchor_uninformative_prob: 0.08
 anchor_uninformative_se_min: 0.30
 anchor_uninformative_se_max: 15.0

@@ -61,7 +61,7 @@ class PriorConfig:
 
     # Interventions & experimental anchors
     num_queries: int = 32
-    query_multipliers: tuple[float, ...] = (0.0, 0.5, 1.5, 2.0)
+    query_multipliers: tuple[float, ...] = (0.0, 0.5, 0.8, 0.9, 1.1, 1.2, 1.5, 2.0)
     active_query_prob: float = 0.85
     anchor_episode_prob: float = 0.5
     max_anchors: int = 2

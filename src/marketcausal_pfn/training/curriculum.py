@@ -52,19 +52,19 @@ class PriorCurriculum:
         retail = PriorConfig.from_yaml(retail_path) if (include_retail_promo and retail_path.exists()) else None
 
         if replay:
-            p2: list[tuple[PriorConfig, float]] = [(v1, 0.13)]
-            p3: list[tuple[PriorConfig, float]] = [(v1, 0.08), (v2, 0.15)]
+            p2: list[tuple[PriorConfig, float]] = [(v1, 0.16)]
+            p3: list[tuple[PriorConfig, float]] = [(v1, 0.12), (v2, 0.15)]
             extra_w = 0.0
             if brand is not None:
-                p2.append((brand, 0.12))
-                p3.append((brand, 0.12))
-                extra_w += 0.12
+                p2.append((brand, 0.10))
+                p3.append((brand, 0.10))
+                extra_w += 0.10
             if retail is not None:
-                p2.append((retail, 0.15))
-                p3.append((retail, 0.15))
-                extra_w += 0.15
-            p2.append((v2, round(1.0 - 0.13 - extra_w, 4)))
-            p3.append((v3, round(1.0 - 0.23 - extra_w, 4)))
+                p2.append((retail, 0.08))
+                p3.append((retail, 0.08))
+                extra_w += 0.08
+            p2.append((v2, round(1.0 - 0.16 - extra_w, 4)))
+            p3.append((v3, round(1.0 - 0.27 - extra_w, 4)))
             return cls(
                 [
                     CurriculumStage(0.0, 0.20, v1, mixture=((v1, 1.0),)),
