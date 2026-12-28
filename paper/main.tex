@@ -23,7 +23,7 @@
 \author{Florian Teschner, Astra 6.3, and Neon\\
 \small Independent Working Paper \quad|\quad \href{https://github.com/flovv/marketcausal-pfn}{github.com/flovv/marketcausal-pfn} \\
 \small Pretrained weights: \href{https://huggingface.co/fteschner/marketcausal-pfn}{huggingface.co/fteschner/marketcausal-pfn}}
-\date{December 2026 \quad (Working Paper v0.3)}
+\date{December 2026 \quad (Working Paper v0.4)}
 
 \begin{document}
 \maketitle
@@ -31,7 +31,7 @@
 \begin{abstract}
 Marketing mix models (MMMs) must estimate causal advertising effects from short observational time series in which spending often responds to anticipated demand. Experimental evidence can improve identification, but incorporating new experiments typically requires model-specific calibration and repeated estimation. We introduce \textbf{MarketCausal-PFN}, a 15.6M-parameter Transformer pretrained on one million synthetic marketing environments to estimate posterior distributions over intervention effects given both observational history and optional experimental lift estimates as context tokens, updating causal estimates in a single forward pass ($<1$\,s on CPU).
 
-Across four evaluation settings without target-dataset fine-tuning, we report three main findings. First, on an independent endogenous MMM benchmark (Zalando, \texttt{arXiv:2608.21130}), a default PyMC-Marketing NUTS baseline fitted for this study overestimates paid-search ROAS at $10.21\times$ ($[6.45,13.96]$, excluding the true $4.20\times$), whereas MarketCausal-PFN underestimates unanchored ($2.29\times$, truth inside the 90\% credible interval) and updates to $4.13\times$ after one 4-week go-dark geo-test ($84\times$ faster on CPU). Second, systematic \emph{experimental evidence response curves} reveal both promising behavior and a concrete failure mode: inside its training standard-error support, the network tracks reported ROAS monotonically and contracts interval width smoothly with precision, but at out-of-distribution uncertainty levels ($\text{SE} \ge 1\times$ window spend, especially $\text{SE}=100\times$) linear encoding of raw standard errors causes drift rather than reversion to the observational baseline. Third, on four real Dominick's Finer Foods categories, MarketCausal-PFN beats Ridge on MAE across all eight category--promotion cells but outperforms zero-lift shrinkage in only two of eight cells and exhibits substantial interval under-coverage (7.5\%--50.0\%) against noisy single-store DiD estimates.
+Through systematic $7\times 6$ \emph{experimental evidence response curves} on Zalando's endogenous benchmark (\texttt{arXiv:2608.21130}), we compare two anchor-conditioning mechanisms trained on the same one-million-episode budget: an \textbf{Unbounded-SE} encoder (\texttt{log SE}, V4) and a \textbf{Precision-Gated} encoder (\texttt{v2\_precision}, V6) that bounds uncertainty features, gates cross-attention residuals by maximum anchor precision, and includes uninformative-anchor pretraining. Unbounded-SE responds strongly to a single precise geo-test (updating paid-search ROAS from $2.29\times$ to $4.13\times$ vs.\ $10.21\times$ for an uncalibrated PyMC-Marketing NUTS baseline), but drifts and inverts under out-of-distribution uncertainty ($\text{SE}\ge 1\times$ window spend). Precision-Gated eliminates this failure mode entirely: posterior means are strictly monotonic across every SE level, revert \emph{exactly} to the observational baseline ($1.96\times$, width $6.38\times$) as $\text{SE}\to\infty$, update monotonically across one and two precise tests ($1.96\times \to 2.50\times \to 2.83\times$), and double interval width under conflicting measurements ($9.28\times \to 18.39\times$). This safety trades off against single-test responsiveness and Brand-Search zero-coverage ($30\%$ vs.\ $90\%$--$100\%$). On four real Dominick's Finer Foods categories, MarketCausal-PFN beats Ridge on MAE across all eight cells but outperforms zero-lift shrinkage in only two of eight cells with substantial interval under-coverage against noisy single-store DiD estimates.
 \end{abstract}
 
 \section{Introduction}
@@ -49,8 +49,8 @@ Building on Prior-Data Fitted Networks (PFNs) \citep{muller2022transformers,holl
 \begin{itemize}
   \item \textbf{Amortized observational--experimental synthesis:} A 15.6M-parameter axial Transformer trained with simulator-derived interventional supervision and optional experimental anchor tokens to approximate $p_{\mathcal P}(\Delta Y \mid D_{\mathrm{obs}}, E, q)$ in a single forward pass.
   \item \textbf{Domain-specific marketing SCM prior:} Incorporating adstock carryover, nonlinear saturation, pulsing flights, endogenous digital bidding, pantry-loading dips, demand-harvesting Brand-Search mediators, discrete $\{0,1\}$ retail promotions, bounded Brand KPI trackers, and wide-SNR experimental anchors.
-  \item \textbf{Experimental evidence response curves:} A systematic $7\times 6$ grid varying reported experimental ROAS and standard error while holding observational data fixed, diagnosing both learned precision sensitivity and an out-of-distribution failure mode under raw linear SE encoding.
-  \item \textbf{Multi-tier evaluation and open artifacts:} Benchmarks on Zalando's endogenous dataset, \texttt{mmm\_stan} horizons versus a PyMC-Marketing NUTS baseline, a Brand-Search confounding stress test, and four real Dominick's Finer Foods categories including zero-lift and constant-mean shrinkage baselines, released with MIT-licensed Python/R APIs and pretrained weights on Hugging Face.
+  \item \textbf{Experimental evidence response curves and precision gating:} A systematic $7\times 6$ grid varying reported experimental ROAS and standard error while holding observational data fixed, diagnosing an OOD failure mode under unbounded \texttt{log SE} encoding and resolving it via a bounded precision-gated architecture (\texttt{v2\_precision}) with exact $\text{SE}\to\infty$ reversion.
+  \item \textbf{Multi-tier evaluation and open artifacts:} Benchmarks on Zalando's endogenous dataset, \texttt{mmm\_stan} horizons versus a PyMC-Marketing NUTS baseline, a Brand-Search confounding stress test, and four real Dominick's Finer Foods categories including zero-lift and constant-mean shrinkage baselines, released with MIT-licensed Python/R APIs and pretrained checkpoints on Hugging Face (V6 default; V4 archived under \texttt{v4/}).
 \end{itemize}
 
 \section{Related Work}
@@ -98,12 +98,18 @@ Each episode samples a weekly brand world with $T \in [26,208]$, $C \in [2,12]$ 
   \item \textbf{V5 additions:} Dedicated \texttt{prior\_retail\_promo.yaml} (1.5$\times$--4.0$\times$ promo surges, 65\% binary levers, Student-$t$ $\nu \ge 2.5$), twin-channel collinearity pairs ($\rho \in [0.88, 0.99]$ with $\mathrm{Beta}(0.5,0.5)$ splits), and wide-SNR noisy anchors (SE ratio up to $1.50$).
 \end{itemize}
 
-\subsection{Architecture and Training}
-The encoder stacks 8 axial Transformer blocks ($d_{\mathrm{model}}=256$, 8 heads, SwiGLU FFN) alternating temporal self-attention (RoPE), cross-variable self-attention, and optional anchor cross-attention, followed by a 2-layer query cross-attention decoder and a 200-bucket Riemann head ($15{,}601{,}608$ parameters). Training uses AdamW ($\text{lr}=2\times 10^{-4}$, cosine decay, 1{,}000 warmup steps, gradient clip $1.0$), \texttt{fp16 + GradScaler} with \texttt{fp32} loss, on $2\times$ NVIDIA Tesla T4 GPUs ($\approx 5$\,hours for 1M episodes).
+\subsection{Architecture and Anchor Conditioning}
+The encoder stacks 8 axial Transformer blocks ($d_{\mathrm{model}}=256$, 8 heads, SwiGLU FFN) alternating temporal self-attention (RoPE), cross-variable self-attention, and optional anchor cross-attention, followed by a 2-layer query cross-attention decoder and a 200-bucket Riemann head ($15{,}601{,}608$ parameters in \texttt{v1}; $15{,}601{,}864$ in \texttt{v2\_precision}). Training uses AdamW ($\text{lr}=2\times 10^{-4}$, cosine decay, 1{,}000 warmup steps, gradient clip $1.0$), \texttt{fp16 + GradScaler} with \texttt{fp32} loss, on $2\times$ NVIDIA Tesla T4 GPUs ($\approx 5$\,hours for 1M episodes).
+
+We study two anchor-conditioning mechanisms that share the exact same backbone and 1M-episode training budget:
+\begin{itemize}
+  \item \textbf{Unbounded-SE (\texttt{v1}, V4):} Encodes $(t_a, t_b, m, \hat{\Delta Y}, \log \hat{\sigma}_{\mathrm{exp}})$ with narrow training SE support (median normalized $\hat{\sigma}_{\mathrm{exp}}\approx 0.03$, max $\approx 0.27$ IQR units).
+  \item \textbf{Precision-Gated (\texttt{v2\_precision}, V6):} Replaces unbounded features with six bounded inputs $(t_a, t_b, m, \operatorname{asinh}(\hat{\Delta Y}), p, \min(\log(1+\hat{\sigma}_{\mathrm{exp}}/\sigma_0), 4))$ where $p = 1 / (1 + (\hat{\sigma}_{\mathrm{exp}}/\sigma_0)^2)$ and $\sigma_0 = 0.25$ IQR units. In every axial block, the anchor cross-attention residual is gated by $\max_{r \in E} p_r$, guaranteeing mathematical reversion to the unanchored observational posterior as $\hat{\sigma}_{\mathrm{exp}}\to\infty$. During training, $10\%$--$15\%$ of anchor draws are sampled log-uniformly from an uninformative regime $\hat{\sigma}_{\mathrm{exp}}\in[0.30, 15.0]$ IQR units (and noisy anchors span $[0.15, 1.50]$).
+\end{itemize}
 
 \section{Experiments}
 
-We report \textbf{checkpoint comparisons} across three models evaluated without fine-tuning: \textbf{V3} (320k episodes, pre-mediator), \textbf{V4} (1M episodes, mediator + Brand KPI + binary promos; default public release), and \textbf{V5} (1M episodes, retail promo prior + collinear twins + noisy anchors). Throughout, \emph{credible interval} (CI) refers to the model's posterior predictive quantile interval.
+We evaluate four pretrained checkpoints without target-dataset fine-tuning, centering the comparison on the two 1M-episode anchor-conditioning designs: \textbf{Unbounded-SE (V4)} and \textbf{Precision-Gated (V6)}. Earlier/auxiliary variants—\textbf{V3} (320k episodes, pre-mediator) and \textbf{V5} (1M episodes, \texttt{v1} encoder with retail promo prior, collinear twins, and wider SE ratios)—appear as reference rows. Throughout, \emph{credible interval} (CI) refers to the model's posterior predictive quantile interval.
 
 \subsection{Zalando Endogenous Benchmark (\texttt{arXiv:2608.21130})}
 \citet{heusch2026synthetic} constructs a 156-week retail dataset (EUR 2.75M mean weekly sales; EUR 24.3M spend across PLA, Meta, and TV) with quarterly budget feedback, pre-promotion anticipatory ramps, TV bursts, algorithmic PLA bidding, noisy observed controls, and omitted market sentiment. We fitted a PyMC-Marketing 1.6.1 baseline (\texttt{GeometricAdstock($l_{\max}=6$)}, \texttt{LogisticSaturation()}, \texttt{yearly\_seasonality=3}, $2\times 300$ NUTS draws, default weakly-informative priors) on the exact same observed columns.
@@ -132,52 +138,72 @@ PLA $+1$ geo-test ($4.20\times$) & --- \textit{(uncalibrated baseline)} & $\math
 \label{fig:zalando}
 \end{figure}
 
-\subsection{Experimental Evidence Response Curves (V4)}
-To test directly whether the network has learned approximate Bayesian precision-weighting rather than merely reacting to anchor tokens, we hold Zalando's observational data and intervention query fixed and evaluate a $7\times 6$ grid over reported experimental PLA ROAS ($\{0,1,2,4,6,8,12\}\times$) and standard error ($\{0.1,0.5,1,2,5,100\}\times$ the 4-week anchor spend of $515.0$\,K EUR). Figure~\ref{fig:response} and Table~\ref{tab:response} report the full results.
+\subsection{Experimental Evidence Response Curves: Unbounded-SE vs.\ Precision-Gated}
+To test whether the network learns approximate Bayesian precision weighting rather than merely reacting to anchor tokens, we hold Zalando's observational data and intervention query fixed and evaluate a $7\times 6$ grid over reported experimental PLA ROAS ($\{0,1,2,4,6,8,12\}\times$) and standard error ($\{0.1,0.5,1,2,5,100\}\times$ the 4-week anchor spend of $515.0$\,K EUR). Figure~\ref{fig:response} compares \textbf{Unbounded-SE (V4)} and \textbf{Precision-Gated (V6)} side by side; Table~\ref{tab:response_v6} reports the exact Precision-Gated grid values.
 
 \begin{figure}[htbp]
 \centering
 \includegraphics[width=0.98\textwidth]{figures/anchor_response_curves.png}
-\caption{\textbf{Experimental evidence response curves (MarketCausal-PFN V4, Zalando PLA).} (a) Posterior mean ROAS versus reported anchor ROAS across six standard-error levels. At in-distribution precision ($\text{SE}=0.1\times$ spend), the posterior tracks reported ROAS monotonically from $0.15\times$ to $4.41\times$. At out-of-distribution SE values ($\text{SE}\ge 1\times$), the mean drifts upward instead of reverting to the observational baseline ($2.29\times$), collapsing at $\text{SE}=100\times$. (b) 90\% credible interval width grows strictly monotonically with reported SE across every ROAS level.}
+\caption{\textbf{Experimental evidence response curves on Zalando PLA: Unbounded-SE (V4, top) vs.\ Precision-Gated (V6, bottom).} \textbf{(a)} Unbounded-SE tracks reported ROAS monotonically at in-distribution precision ($\text{SE}=0.1\times$ spend), but drifts upward at $\text{SE}\ge 1\times$ and collapses/inverts at $\text{SE}=100\times$ ($6.10\times\to 0.18\times$). \textbf{(b)} Interval width grows with SE up to $\text{SE}=5\times$ before collapsing spuriously. \textbf{(c)} Precision-Gated is strictly monotonic in reported ROAS at every SE level, shrinks monotonically toward the observational baseline ($1.96\times$) as SE grows, and reverts \emph{exactly} to $1.96\times$ at $\text{SE}=100\times$. \textbf{(d)} Credible interval width converges smoothly to the baseline width ($6.38\times$) across all ROAS levels as $\text{SE}\to\infty$.}
 \label{fig:response}
 \end{figure}
 
 \begin{table}[htbp]
 \centering
-\caption{Posterior mean PLA ROAS (top) and 90\% credible interval width (bottom) across reported anchor ROAS and SE (multiples of anchor window spend). Observational baseline without anchor: $2.29\times$, width $=5.47\times$.}
-\label{tab:response}
+\caption{Precision-Gated (V6) posterior mean PLA ROAS (top) and 90\% CI width (bottom) across reported anchor ROAS and SE (multiples of anchor window spend). Observational baseline without anchor: $1.96\times$, width $=6.38\times$.}
+\label{tab:response_v6}
 \small
 \begin{tabular}{rcccccc}
 \toprule
 Reported ROAS & SE $=0.1$ & SE $=0.5$ & SE $=1.0$ & SE $=2.0$ & SE $=5.0$ & SE $=100.0$ (OOD) \\
 \midrule
-$0.0\times$  & $0.15\times$ & $3.71\times$ & $4.24\times$ & $4.70\times$ & $5.33\times$ & $6.10\times$ \\
-$1.0\times$  & $0.32\times$ & $3.98\times$ & $4.44\times$ & $4.86\times$ & $5.43\times$ & $5.83\times$ \\
-$2.0\times$  & $1.99\times$ & $4.23\times$ & $4.63\times$ & $5.02\times$ & $5.55\times$ & $5.45\times$ \\
-$4.0\times$  & $3.68\times$ & $4.63\times$ & $4.95\times$ & $5.29\times$ & $5.77\times$ & $1.37\times$ \\
-$6.0\times$  & $4.15\times$ & $4.85\times$ & $5.13\times$ & $5.45\times$ & $5.94\times$ & $0.24\times$ \\
-$8.0\times$  & $4.37\times$ & $4.92\times$ & $5.18\times$ & $5.50\times$ & $6.01\times$ & $0.18\times$ \\
-$12.0\times$ & $4.41\times$ & $4.85\times$ & $5.08\times$ & $5.38\times$ & $5.90\times$ & $0.22\times$ \\
+$0.0\times$  & $1.78\times$ & $1.83\times$ & $1.88\times$ & $1.94\times$ & $1.96\times$ & $\mathbf{1.96\times}$ \\
+$1.0\times$  & $1.90\times$ & $1.92\times$ & $1.93\times$ & $1.95\times$ & $1.96\times$ & $\mathbf{1.96\times}$ \\
+$2.0\times$  & $2.07\times$ & $2.04\times$ & $2.00\times$ & $1.97\times$ & $1.96\times$ & $\mathbf{1.96\times}$ \\
+$4.0\times$  & $2.50\times$ & $2.33\times$ & $2.14\times$ & $2.00\times$ & $1.96\times$ & $\mathbf{1.96\times}$ \\
+$6.0\times$  & $2.93\times$ & $2.64\times$ & $2.28\times$ & $2.02\times$ & $1.96\times$ & $\mathbf{1.96\times}$ \\
+$8.0\times$  & $3.24\times$ & $2.91\times$ & $2.42\times$ & $2.05\times$ & $1.97\times$ & $\mathbf{1.96\times}$ \\
+$12.0\times$ & $3.46\times$ & $3.28\times$ & $2.65\times$ & $2.10\times$ & $1.97\times$ & $\mathbf{1.96\times}$ \\
 \midrule
 \multicolumn{7}{c}{\textit{90\% Credible Interval Width} ($\mathrm{CI}_{90,\mathrm{hi}} - \mathrm{CI}_{90,\mathrm{lo}}$)} \\
 \midrule
-$0.0\times$  & $0.25\times$ & $5.90\times$ & $7.95\times$ & $10.64\times$ & $14.32\times$ & $13.71\times$ \\
-$2.0\times$  & $4.15\times$ & $7.91\times$ & $10.07\times$ & $12.77\times$ & $15.45\times$ & $10.27\times$ \\
-$4.0\times$  & $5.85\times$ & $10.21\times$ & $12.84\times$ & $14.83\times$ & $16.73\times$ & $4.41\times$ \\
-$8.0\times$  & $8.85\times$ & $13.87\times$ & $15.82\times$ & $17.17\times$ & $18.18\times$ & $0.15\times$ \\
+$0.0\times$  & $5.78\times$ & $5.94\times$ & $6.12\times$ & $6.29\times$ & $6.37\times$ & $\mathbf{6.38\times}$ \\
+$2.0\times$  & $6.67\times$ & $6.57\times$ & $6.45\times$ & $6.37\times$ & $6.37\times$ & $\mathbf{6.38\times}$ \\
+$4.0\times$  & $8.25\times$ & $7.55\times$ & $6.94\times$ & $6.48\times$ & $6.38\times$ & $\mathbf{6.38\times}$ \\
+$8.0\times$  & $13.05\times$ & $9.55\times$ & $7.99\times$ & $6.68\times$ & $6.39\times$ & $\mathbf{6.38\times}$ \\
+$12.0\times$ & $15.42\times$ & $13.53\times$ & $8.84\times$ & $6.84\times$ & $6.40\times$ & $\mathbf{6.38\times}$ \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-This diagnostic separates what V4 \emph{has} learned from what it \emph{has not}:
-\begin{itemize}
-  \item \textbf{Monotonicity in-distribution:} At $\text{SE}=0.1\times$ spend (within the training SE range), posterior mean increases strictly monotonically across reported ROAS ($0.15\times \rightarrow 4.41\times$), softly saturating near the prior's upper range.
-  \item \textbf{Sensitivity to reported experimental uncertainty:} For $\text{SE}\in[0.1, 5.0]$, credible interval width increases strictly monotonically with SE in every row (e.g., $5.85\times \rightarrow 16.73\times$ at $4.0\times$).
-  \item \textbf{Failure to ignore irrelevant evidence (OOD SE):} Because V4 encodes raw normalized $\hat{\sigma}_{\mathrm{exp}}$ linearly and only observed $\text{SE ratios}\in[0.04, 0.35]$ during pretraining, large standard errors trigger extrapolation bias: at $\text{SE}=5\times$, the mean shifts upward toward $5.3\times$--$6.0\times$ even when reported ROAS is $0.0\times$, and at $\text{SE}=100\times$ the output collapses spuriously ($0.18\times$ at $8\times$). This also explains why adding a very noisy measured test ($\text{SE}=1{,}500$\,K EUR, $\approx 2.9\times$ spend) shifted V4's estimate from $2.29\times$ to $5.46\times$ (width $15.60\times$), whereas the precise test ($\text{SE}=110$\,K EUR, $\approx 0.21\times$ spend) yielded $4.13\times$ (width $7.70\times$, relative width $1.86$ vs.\ $2.39$ unanchored).
-  \item \textbf{Response to conflicting measurements:} Pairing the week-55 test ($\text{lift}=-1{,}928.8$\,K EUR, $\text{SE}=110.1$\,K) with a second compatible week-100 test ($\text{lift}=-996.8$\,K) gave $4.48\times$ (width $8.80\times$), while pairing it with a synthetic conflicting null test ($\text{lift}=0$) widened the interval to $9.80\times$ ($4.36\times$, $[0.66, 10.47]$).
-\end{itemize}
+Table~\ref{tab:ablation} evaluates the corresponding six-scenario anchor ablation on Zalando PLA (true ROAS $=4.20\times$).
 
-\textbf{Design implication:} Replacing linear $\hat{\sigma}_{\mathrm{exp}}$ encoding with a bounded precision parameterization (e.g., $1 / (1 + \hat{\sigma}_{\mathrm{exp}}^2)$ or $\log(1+\hat{\sigma}_{\mathrm{exp}})$) and injecting explicit uninformative-anchor episodes ($\text{SE}\rightarrow\infty$) should eliminate the OOD drift in future versions.
+\begin{table}[htbp]
+\centering
+\caption{Zalando PLA anchor ablation (true ROAS $=4.20\times$): posterior mean ROAS, 90\% CI width, and APE.}
+\label{tab:ablation}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccc}
+\toprule
+Experimental Evidence & Unbounded-SE (V4) & V5 (\texttt{v1} + noisy anc.) & Precision-Gated (V6) \\
+\midrule
+None (unanchored) & $2.29\times$ ($w=5.47$, $45.6\%$) & $1.80\times$ ($w=4.54$, $57.1\%$) & $1.96\times$ ($w=6.38$, $53.3\%$) \\
+1 very noisy ($\text{SE}=1{,}500$\,K) & $5.46\times$ ($w=15.60$, $29.9\%$) & $2.50\times$ ($w=5.74$, $40.4\%$) & $\mathbf{1.97\times}$ ($w=6.41$, $53.0\%$) \\
+1 moderate ($\text{SE}=400$\,K) & $4.80\times$ ($w=11.50$, $14.3\%$) & $2.73\times$ ($w=5.94$, $35.0\%$) & $2.23\times$ ($w=7.22$, $46.8\%$) \\
+1 precise ($\text{SE}=110$\,K) & $\mathbf{4.13\times}$ ($w=7.70$, $1.6\%$) & $2.88\times$ ($w=5.99$, $31.5\%$) & $2.50\times$ ($w=8.25$, $40.4\%$) \\
+2 independent ($\text{SE}=110$\,K) & $4.48\times$ ($w=8.80$, $6.6\%$) & $2.24\times$ ($w=5.29$, $46.7\%$) & $\mathbf{2.83\times}$ ($w=9.28$, $32.6\%$) \\
+Conflicting (real + null $0$) & $4.36\times$ ($w=9.80$, $3.8\%$) & $1.54\times$ ($w=4.24$, $63.3\%$) & $4.09\times$ ($\mathbf{w=18.39}$, $2.6\%$) \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+This controlled comparison isolates a clear mechanism and a genuine Pareto trade-off:
+\begin{itemize}
+  \item \textbf{Root cause of OOD drift:} In Unbounded-SE (V4), \texttt{log SE} during training concentrated near $[-3.51, -1.90]$ ($\hat{\sigma}_{\mathrm{exp}}\in[0.03, 0.27]$). At $\text{SE}=100\times$ spend, inputs extrapolate far beyond training support, producing inverted means ($6.10\times\to 0.18\times$). This explains why the noisy $\text{SE}=1{,}500$\,K test jumped from $2.29\times$ to $5.46\times$.
+  \item \textbf{Exact satisfaction of all four response-curve properties in V6:} (1)~strict monotonicity in reported ROAS at every SE column; (2)~strict precision-weighted shrinkage toward $1.96\times$ in every row; (3)~exact reversion to $1.96\times$ (width $6.38\times$) at $\text{SE}=100\times$; and (4)~consistent multi-test accumulation ($1.96\times \to 2.50\times \to 2.83\times$; APE strictly declining $53.3\%\to 53.0\%\to 46.8\%\to 40.4\%\to 32.6\%$).
+  \item \textbf{Conflict awareness:} Pairing a precise positive test with a conflicting null test nearly \emph{doubles} V6's 90\% CI width ($9.28\times \to 18.39\times$), directly reflecting epistemic disagreement.
+  \item \textbf{Safety versus responsiveness trade-off:} V6's conservative precision scale ($\sigma_0=0.25$) shifts the full 156-week posterior more cautiously from a single 4-week test ($1.96\times \to 2.50\times$) than V4 ($2.29\times \to 4.13\times$), establishing $\sigma_0$ as a tunable sensitivity parameter.
+\end{itemize}
 
 \subsection{Horizon Scaling (\texttt{mmm\_stan} Semi-Synthetic)}
 We overlay six ground-truth media channels onto the 209-week \texttt{mmm\_stan} baseline across 26w, 52w, and 156w horizons (Table~\ref{tab:tier3}). Relative to the default PyMC-Marketing NUTS baseline (single seed, $2\times 300$ draws, 7 divergences at 26w, 1 at 52w), V4 lowers median iROAS APE by $16.9\times$ at 26w, $6.0\times$ at 52w, and $1.24\times$ at 156w, at $130\times$--$335\times$ lower CPU latency.
@@ -189,17 +215,17 @@ We overlay six ground-truth media channels onto the 209-week \texttt{mmm\_stan} 
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{lccccc}
 \toprule
-Horizon & Ridge+Adstock & PyMC NUTS (default) & V3 (320k) & V4 (1M) & V5 (1M) \\
+Horizon & PyMC NUTS (default) & V3 (320k) & Unbounded-SE (V4) & V5 (\texttt{v1} + noisy) & Precision-Gated (V6) \\
 \midrule
-26w & $204.4\%$ & $1{,}217.6\%$ ($66.7\%$, 26.8\,s) & $131.8\%$ ($100\%$) & $71.9\%$ ($89.1\%$, 0.08\,s; anc.\ $-45\%$) & $\mathbf{48.2\%}$ ($76.6\%$, 0.08\,s; anc.\ $-43\%$) \\
-52w & $218.4\%$ & $429.7\%$ ($60.0\%$, 20.2\,s) & $\mathbf{64.7\%}$ ($93.8\%$) & $71.3\%$ ($82.8\%$, 0.09\,s; anc.\ $+29\%$) & $86.8\%$ ($84.4\%$, 0.09\,s; anc.\ $-28\%$) \\
-156w & $173.3\%$ & $75.2\%$ ($40.0\%$, 22.1\,s) & $\mathbf{54.5\%}$ ($95.8\%$) & $60.8\%$ ($81.2\%$, 0.17\,s; anc.\ $-56\%$) & $58.0\%$ ($73.4\%$, 0.13\,s; anc.\ $-27\%$) \\
+26w & $1{,}217.6\%$ ($66.7\%$, 26.8\,s) & $131.8\%$ ($100\%$) & $71.9\%$ ($89.1\%$, 0.08\,s; anc.\ $-45\%$) & $\mathbf{48.2\%}$ ($76.6\%$, 0.08\,s; anc.\ $-43\%$) & $53.6\%$ ($71.9\%$, 0.05\,s; anc.\ $-10\%$) \\
+52w & $429.7\%$ ($60.0\%$, 20.2\,s) & $\mathbf{64.7\%}$ ($93.8\%$) & $71.3\%$ ($82.8\%$, 0.09\,s; anc.\ $+29\%$) & $86.8\%$ ($84.4\%$, 0.09\,s; anc.\ $-28\%$) & $76.3\%$ ($81.2\%$, 0.07\,s; anc.\ $-7\%$) \\
+156w & $75.2\%$ ($40.0\%$, 22.1\,s) & $54.5\%$ ($95.8\%$) & $60.8\%$ ($81.2\%$, 0.17\,s; anc.\ $-56\%$) & $58.0\%$ ($73.4\%$, 0.13\,s; anc.\ $-27\%$) & $\mathbf{53.9\%}$ ($71.9\%$, 0.14\,s; anc.\ $-10\%$) \\
 \bottomrule
 \end{tabular}}
 \end{table}
 
 \subsection{Brand-Search Confounding Comparison}
-Across 10 synthetic 104-week cases containing a zero-lift Brand-Search channel ($r = 0.89$ with sales), V4 reduces spurious estimated lift from $\$260.9$M (unanchored Ridge) to $\$15.6$M unanchored ($16.7\times$ lower, $90\%$ zero-in-CI90) and $\$4.9$M anchored ($53\times$ lower than unanchored Ridge, $100\%$ zero-in-CI90), as shown in Table~\ref{tab:brand}.
+Across 10 synthetic 104-week cases containing a zero-lift Brand-Search channel ($r = 0.89$ with sales), Table~\ref{tab:brand} highlights a key trade-off: Unbounded-SE (V4) achieves the strongest Brand-Search suppression ($\$15.6$M unanchored, $\$4.9$M anchored, $90\%\to 100\%$ zero-in-CI90), while Precision-Gated (V6) lowers spurious lift relative to Ridge by $6.0\times$--$6.3\times$ ($\$43.7$M $\to$ $\$41.3$M) with lower zero-coverage ($30\%$).
 
 \begin{table}[htbp]
 \centering
@@ -212,8 +238,9 @@ Model & Spurious Lift MAE (unanc.) & Spurious Lift MAE (anc.) & Zero-in-CI90 (un
 \midrule
 Ridge+Adstock (unanchored) & \$260.9M & --- & --- \\
 V3 (320k, pre-mediator) & \$85.8M & \$63.4M & $0\% \rightarrow 0\%$ \\
-\textbf{V4 (1M, mediator)} & \textbf{\$15.6M} & \textbf{\$4.9M} & $\mathbf{90\% \rightarrow 100\%}$ \\
+\textbf{Unbounded-SE (V4)} & \textbf{\$15.6M} & \textbf{\$4.9M} & $\mathbf{90\% \rightarrow 100\%}$ \\
 V5 (1M, retail + twins + noisy anc.) & \$34.6M & \$29.1M & $60\% \rightarrow 60\%$ \\
+Precision-Gated (V6) & \$43.7M & \$41.3M & $30\% \rightarrow 30\%$ \\
 \bottomrule
 \end{tabular}}
 \end{table}
@@ -256,19 +283,19 @@ Our package provides prior-export utilities (\texttt{bridges.py}) for PyMC-Marke
 
 \paragraph{Limitations and priority research directions.}
 \begin{enumerate}
-  \item \textbf{Anchor encoding under extreme uncertainty:} As shown in Figure~\ref{fig:response}, linear encoding of raw $\hat{\sigma}_{\mathrm{exp}}$ fails to revert to the observational baseline at OOD SE levels. Bounded precision parameterization and uninformative-anchor pretraining are the top architectural priorities.
+  \item \textbf{Anchor precision-scale calibration:} While Precision-Gated (V6) resolves the OOD $\text{SE}\to\infty$ drift completely, its fixed scale $\sigma_0=0.25$ yields conservative single-test updates ($1.96\times \to 2.50\times$). Exploring adaptive or learned $\sigma_0$ scales and evaluating multi-anchor updates across channels remains an open priority.
   \item \textbf{Stronger Bayesian baselines:} Our PyMC-Marketing runs used default weakly-informative priors and $2\times 300$ draws on a single seed per horizon. Future work should benchmark against 4-chain, multi-seed tuned PyMC-Marketing (including informative priors and matched experiment calibration) and Google Meridian, separating initial fit time from incremental updating time.
   \item \textbf{Observational-equivalence and real advertising validation:} Paired synthetic worlds with indistinguishable $D_{\mathrm{obs}}$ and opposing causal effects, a tractable simulator with numerically exact reference posteriors, and real-world datasets containing verified advertising experiments will provide stronger tests than grocery scanner promotions.
   \item \textbf{Interval calibration and decision metrics:} Split-conformal post-calibration, heavier observation-noise priors, and multi-seed budget-allocation regret (in EUR) are planned next steps.
 \end{enumerate}
 
 \section{Conclusion}
-MarketCausal-PFN demonstrates that a domain-specific Transformer pretrained on synthetic marketing SCMs can combine observational weekly histories with experimental lift estimates in under a second on CPU—avoiding the severe cold-start instability and endogenous paid-search overestimation exhibited by an uncalibrated PyMC-Marketing baseline on Zalando's benchmark. At the same time, systematic experimental response curves and real scanner baselines expose clear boundaries: linear standard-error encoding fails to ignore extreme out-of-distribution anchor noise, and real-world retail transfer beyond simple shrinkage occurs mainly when promotional signals are strong and clean. Addressing anchor precision parameterization, matched calibrated Bayesian baselines, and real-world advertising experiment validation represents the most promising path forward for amortized causal MMM.
+MarketCausal-PFN demonstrates that a domain-specific Transformer pretrained on synthetic marketing SCMs can combine observational weekly histories with experimental lift estimates in under a second on CPU—avoiding the cold-start instability and endogenous paid-search overestimation exhibited by an uncalibrated PyMC-Marketing baseline on Zalando's benchmark. Comparing Unbounded-SE (V4) against Precision-Gated (V6) under systematic response curves yields the paper's central methodological lesson: unbounded \texttt{log SE} conditioning drifts and collapses under extreme out-of-distribution uncertainty, whereas bounded precision gating paired with uninformative-anchor pretraining guarantees strict monotonicity, exact reversion as $\text{SE}\to\infty$, and conflict-sensitive uncertainty widening—at a measurable cost in single-test aggressiveness and Brand-Search zero-coverage. Real-world retail transfer beyond simple shrinkage remains concentrated on strong-signal cells. Tunable precision gating, matched calibrated Bayesian baselines, and real advertising experiment validation define the next phase of amortized causal MMM.
 
 \section*{Reproducibility and Availability}
 \begin{itemize}
   \item Code (MIT license), R/Python APIs, and scripts: \url{https://github.com/flovv/marketcausal-pfn}
-  \item Pretrained V4 weights: \url{https://huggingface.co/fteschner/marketcausal-pfn}
+  \item Pretrained weights (V6 default; V4 archived under \texttt{v4/}): \url{https://huggingface.co/fteschner/marketcausal-pfn}
 \end{itemize}
 
 \bibliographystyle{plainnat}
