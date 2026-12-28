@@ -1,6 +1,6 @@
 ---
-title: 'Why Fitting Every MMM From Scratch Is Holding Us Back: Zero-Shot Causal MMM in R'
-description: Calling an open-weights pretrained causal foundation model for MMM from R—beating standard MMMs on endogeneity, cold starts, and geo-test calibration in 612 ms.
+title: 'A Fast First Pass for MMM: Using a Pretrained Causal Model in R'
+description: How to use MarketCausal-PFN from R for sub-second MMM screening, experiment sizing, and instant geo-test updates without refitting MCMC.
 image: /figures/postXX/zalando-roas-economist.png
 author: "flovv"
 layout: post
@@ -10,45 +10,29 @@ tags: [r, advertising, measurement, marketing-science, mmm]
 draft: no
 ---
 
-Most Marketing Mix Models are surprisingly good historians and surprisingly unreliable judges. Give a standard Bayesian MMM three years of weekly spend and sales, and it will happily explain 95% of past revenue while overstating paid search ROAS by more than two-fold.
+Most Marketing Mix Modeling projects spend too much time waiting on the model and not enough time making decisions. You pull two or three years of weekly spend, wait for MCMC chains to converge, tweak a prior because paid search came back at 10x ROAS, and run the whole thing again. Two weeks later a geo-test finishes, and you start over.
 
-The deeper issue is not which open-source MMM library you pick. It is that every mainstream framework—Google Meridian, PyMC-Marketing, Meta Robyn, and even neural MMMs like Google’s NNN—**fits from scratch on a single brand’s 52 to 156 rows of observational data**. In tabular ML and forecasting, pretrained foundation models (TabPFN, Chronos) broke that bottleneck by learning general structure across millions of datasets before seeing yours. In MMM, no widely adopted, open-weights pretrained causal model existed yet: forecasting foundation models like Chronos-2 only predict future control variables, and academic causal PFNs are trained on generic graphs rather than marketing physics.
+That workflow makes sense when every model has to learn from scratch on a single brand's 52 to 156 rows. It makes less sense for the first pass, quick scenario checks, or updating an existing view the morning a new experiment lands.
 
-To test whether a domain-specific pretrained model is a genuine upgrade over state-of-the-art per-brand MMM, I built and open-sourced **MarketCausal-PFN**: a 15.6M-parameter Prior-Data Fitted Network trained exclusively on one million simulated marketing worlds—with adstock carryover, saturation, pulsing TV flights, endogenous digital bidding, and demand-harvesting Brand Search.
+To speed up my own daily workflow, I built and open-sourced **MarketCausal-PFN**: a pretrained causal model for MMM that runs in **under a second on a laptop CPU** and accepts geo-experiment results directly as context—no refitting, no custom likelihoods. You can call it straight from R.
 
-| Bottleneck in Modern MMM | Per-Brand MMM *(PyMC-Marketing NUTS)* | Pretrained Causal PFN *(MarketCausal-PFN)* |
-|---|---|---|
-| **Cold-start history (26 weeks)** | `1,217.6%` ROI error (`cov90=66.7%`, 7 div.) | **`71.9%`** ROI error, `100%` sign, `89.1%` CI90 |
-| **Endogenous Paid Search** *(Zalando)* | **`10.21x`** ROAS mirage (`[6.45x, 13.96x]`, misses `4.20x`) | **`2.29x`** unanchored (truth inside CI) → **`4.13x`** after 1 test |
-| **Zero-lift Brand Search** (`r = 0.89`) | Severe over-attribution (`$260.9M` Ridge MAE) | **`$15.6M`** unanchored (`90%` zero-in-CI90) → **`$4.9M`** anchored (**`100%`**) |
-| **Runtime (Zalando / 26w–156w)** | `20–51.5s` (CPU, `2×300` NUTS draws) | **`0.08–0.61s`** (**`84×–335×` faster**) |
+## Short practical advice on using a pretrained MMM
 
-This post has four parts. First, why Zalando’s endogenous benchmark breaks standard observational MMMs. Second, a short R script (`reticulate` + `ggthemes`) to run MarketCausal-PFN zero-shot and calibrate it with one geo-experiment. Third, what the results mean for real budget allocation—plus how the model holds up on cold-start and Brand-Search stress tests. Fourth, how it fits into an existing PyMC-Marketing or Meridian stack, and where it still falls short.
+1. **Use it as your Monday-morning baseline, not your final verdict.** Load your weekly CSV, get endogeneity-aware ROAS ranges in less than a second, and see immediately which channels are pinned down and which ones are guesswork.
+2. **Use wide intervals to pick your next geo-test.** A wide 90% range is not a bug—it is your testing roadmap. Spend your holdout budget where the uncertainty actually costs you money.
+3. **Drop in experiments as they finish—and check how noisy they are.** Pass both the measured lift and its standard error. Noisy, underpowered tests barely move the estimate; precise tests steadily pull it toward the experimental truth; conflicting tests visibly widen the band so your team knows to run a tie-breaker.
+4. **Keep PyMC-Marketing or Meridian for formal sign-off.** When finance wants an auditable hierarchical model, hand off tempered priors from an earlier period—just avoid feeding a posterior derived from the exact same data back into itself.
+5. **Know where it is weak.** On real retail scanner panels with noisy binary promotions, it still struggles to beat simple zero-lift shrinkage outside strong-signal promotions.
 
----
-
-## 1. Why Zalando’s Benchmark Breaks Standard MMMs
-
-The sample datasets shipped with Robyn, PyMC-Marketing, or Meridian are useful for learning syntax, but they share an unrealistic simplification: media spend is largely exogenous.
-
-In real European retail accounts, budgets are never exogenous. Finance adjusts quarterly budgets after strong quarters. Performance teams ramp Meta and Shopping spend two to three weeks *before* known clearance sales. Automated bidding rules raise Product Listing Ad (PLA) spend immediately after strong conversion weeks.
-
-In August 2026, Niklas Heusch (Zalando SE) published a 156-week retail benchmark (`synthetic_mmm_data.csv`, EUR 2.75M mean weekly sales, EUR 24.3M total media spend across PLA, Meta, and TV) that encodes all four coordination mechanisms explicitly, alongside two realistic data flaws:
-
-1. **Noisy observed controls:** The observed promotion flag has only 70% recall and 15% false positives; observed price has autocorrelated measurement error (`r = 0.89`).
-2. **An omitted confounder:** Market sentiment drives demand every week and is deliberately excluded from the analyst’s table.
-
-Because spend chases demand through these channels, a standard Bayesian MMM fit to the observed columns reports a PLA ROAS of **10.66x**—more than 2.5x above the true **4.20x**—and misses the true value outside its credible interval. Even giving the MMM oracle controls only brings it down to **8.45x**.
-
-The problem is not sampling convergence. The problem is fitting an observational regression from scratch when budgets chase demand.
+This post focuses on **daily usage**: how to run MarketCausal-PFN from R, how it behaves when you feed it real-world style geo-tests (good, noisy, and conflicting), and how it fits alongside the MMM stack you already use.
 
 ---
 
-## 2. Running MarketCausal-PFN From R (Zero-Shot + One Geo-Test)
+## 1. The Daily Workflow in R (Zero-Shot in Under a Second)
 
-Instead of fitting an MCMC chain from scratch on 156 rows, **MarketCausal-PFN** shifts the heavy inference into pre-training. Across one million synthetic brand worlds, every gradient step supervises the network on exact interventional `do()` queries (cutting or scaling a channel’s spend in the simulator) rather than observational sales forecasting.
+The setup takes one minute inside R via `reticulate`. You download the pretrained weights once from Hugging Face (`187 MB`), point the model at your weekly table, and ask counterfactual "what if we turned this channel off?" questions.
 
-Because inference is a single forward pass, calling the pretrained Hugging Face checkpoint from R via `reticulate` takes less than a second on a laptop CPU.
+Below I run it on the public **Zalando endogenous MMM benchmark** (`156` weeks, EUR 2.75M mean weekly sales, EUR 24.3M spend across PLA, Meta, and TV), where budgets deliberately chase promotions and demand—and where a standard observational PyMC-Marketing run reports PLA at **10.21x** instead of the true **4.20x**.
 
 {% highlight r %}
 library(reticulate)
@@ -63,17 +47,15 @@ library(ggthemes)
 hf <- import("huggingface_hub")
 mc <- import("marketcausal_pfn.model.inference")
 
-# 1. Pull pretrained weights (1M synthetic worlds, 187 MB) from Hugging Face
+# 1. Pull pretrained weights from Hugging Face (cached locally after first run)
 ckpt <- hf$hf_hub_download(
   repo_id  = "fteschner/marketcausal-pfn",
   filename = "marketcausal_latest.pt"
 )
 pfn <- mc$MarketCausalPredictor$from_checkpoint(ckpt, device = "cpu")
 
-# 2. Load Zalando's reference instance (generated from niklas-heusch/mmm-materials)
+# 2. Pass only columns an analyst actually observes
 df <- read.csv("synthetic_mmm_data.csv")
-
-# Only pass what an analyst would actually observe (no latent sentiment, no ground truth)
 pfn$fit(
   df           = r_to_py(df),
   target_col   = "total_sales",
@@ -82,54 +64,71 @@ pfn$fit(
   price_cols   = list("observed_promotional_price_level")
 )
 
-# 3. Query zero-shot 4-week "go-dark" counterfactuals (multiplier = 0.0)
-estimate_roas <- function(channel, starts = c(20L, 50L, 80L, 110L, 130L)) {
-  res <- map(starts, \(ts) {
-    est <- pfn$do(channel, t_start = ts, t_end = ts + 4L, multiplier = 0.0)
-    sp  <- sum(df[[channel]][(ts + 1L):(ts + 4L)]) # R is 1-indexed; Python is 0-indexed
-    tibble(
-      lift  = -est$mean_lift,
-      lo    = -est$ci90[[2]],
-      hi    = -est$ci90[[1]],
-      spend = sp
-    )
-  }) |> list_rbind()
-
+# 3. Query full-horizon counterfactual ROAS (0 = complete holdout)
+estimate_roas <- function(channel, label = toupper(sub("_spend", "", channel))) {
+  est   <- pfn$do(channel, t_start = 0L, t_end = nrow(df), multiplier = 0.0)
+  spend <- sum(df[[channel]])
   tibble(
-    channel = toupper(sub("_spend", "", channel)),
-    roas    = sum(res$lift) / sum(res$spend),
-    ci90_lo = sum(res$lo)   / sum(res$spend),
-    ci90_hi = sum(res$hi)   / sum(res$spend)
+    channel = label,
+    roas    = -est$mean_lift / spend,
+    ci90_lo = -est$ci90[[2]] / spend,
+    ci90_hi = -est$ci90[[1]] / spend
   )
 }
 
-unanchored <- map(c("pla_spend", "meta_spend", "tv_spend"), estimate_roas) |>
+unanchored <- map(c("tv_spend", "meta_spend", "pla_spend"), estimate_roas) |>
   list_rbind()
 print(unanchored)
 {% endhighlight %}
 
-Where a pretrained causal model becomes operationally decisive is **in-context calibration**. During pre-training, MarketCausal-PFN sees optional experimental anchor tokens—simulated geo-lift tests with a measured lift and standard error—in half of all training episodes.
+What you get back is intentionally cautious on the confounded channel:
 
-Heusch’s repository ships four simulated PLA go-dark geo-experiments. Below, I pass the measured treatment-minus-control sales gap from a single 4-week test (weeks 55–58, `-1,928.8K EUR`, `SE = 110.1K EUR`) directly into the model context. No refitting, no custom likelihoods, no MCMC restarts:
+| Channel | True ROAS | Default PyMC-Marketing *(51.5s)* | MarketCausal-PFN *(CPU, <1s)* | Truth in 90% CI? |
+|---|---:|---:|---:|:---:|
+| **TV** | `1.56x` | `2.08x` `[0.37x, 4.07x]` | `3.52x` `[0.14x, 11.71x]` | Both Yes |
+| **Meta** | `2.90x` | `2.14x` `[0.06x, 7.14x]` | **`3.13x`** `[0.12x, 10.37x]` | Both Yes |
+| **PLA** *(unanchored)* | `4.20x` | **`10.21x`** `[6.45x, 13.96x]` | **`1.96x`** `[0.08x, 6.45x]` | PyMC **No** · PFN **Yes** |
+
+Notice the practical difference on a EUR 8M media plan. Default PyMC-Marketing tells you to shift budget *into* Paid Search at `10.21x` and misses the true `4.20x` outside its 90% interval. MarketCausal-PFN keeps all three true values inside its credible intervals and avoids the Paid Search mirage—in under a second on CPU.
+
+---
+
+## 2. Adding Geo-Tests Without Refitting (The Best Part for Daily Use)
+
+In day-to-day measurement, experiments never arrive all at once. One test finishes in March, another in June, and sometimes an agency sends over an underpowered regional test with a huge standard error.
+
+With `add_anchor()`, you pass the measured lift and standard error straight into the model context—no MCMC restart required:
 
 {% highlight r %}
-# 4. Condition in-context on a single 4-week PLA go-dark geo-test
+# Add a 4-week PLA go-dark geo-test (measured gap in K EUR, incl. carryover)
 pfn$add_anchor(
   channel    = "pla_spend",
   t_start    = 54L,
   t_end      = 58L,
-  lift_hat   = -1928.8,  # measured treatment - control gap (K EUR, incl. carryover)
-  lift_se    = 110.1,
+  lift_hat   = -1928.8,  # treatment minus control sales gap
+  lift_se    = 110.1,    # standard error from your geo-test tool
   multiplier = 0.0
 )
 
-pla_anchored <- estimate_roas("pla_spend") |>
-  mutate(channel = "PLA (+1 geo-test)")
-
-results <- bind_rows(unanchored, pla_anchored)
+pla_after_1 <- estimate_roas("pla_spend", label = "PLA (+1 geo-test)")
 {% endhighlight %}
 
-Plotting the posterior estimates against ground truth in Economist style:
+What makes this genuinely usable in front of stakeholders is how the model treats **test quality**:
+
+| What you feed into `add_anchor()` | PLA ROAS estimate | 90% CI width | What it means operationally |
+|---|---:|---:|---|
+| **No experiment** | `1.96x` | `6.38x` | Cautious starting view |
+| **1 very noisy test** (`SE = 1,500K EUR`) | `1.97x` | `6.41x` | Ignores underpowered noise |
+| **1 moderate test** (`SE = 400K EUR`) | `2.23x` | `7.22x` | Modest nudge toward truth |
+| **1 precise test** (`SE = 110K EUR`) | `2.50x` | `8.25x` | Meaningful update |
+| **2 precise tests** (`SE = 110K EUR` each) | `2.83x` | `9.28x` | Error keeps dropping (`53% → 33%`) |
+| **Conflicting tests** (positive + null `0`) | `4.09x` | **`18.39x`** | Uncertainty doubles—flags disagreement |
+
+That last row matters more than any single point estimate. When two clean geo-tests disagree, you do not want a model that quietly averages them and projects false confidence. You want the interval to blow up so everyone in the room sees that the evidence conflicts.
+
+![MarketCausal-PFN vs. PyMC-Marketing NUTS on Zalando's Benchmark](/figures/postXX/zalando-roas-economist.png)
+
+If you want to recreate the chart in your own R session with Economist styling:
 
 {% highlight r %}
 truth <- tibble(
@@ -137,7 +136,7 @@ truth <- tibble(
   true_roas = c(1.56, 2.90, 4.20, 4.20)
 )
 
-results |>
+bind_rows(unanchored, pla_after_1) |>
   left_join(truth, by = "channel") |>
   ggplot(aes(y = reorder(channel, true_roas))) +
   geom_vline(xintercept = 1.0, linetype = "dashed", color = "#6D8694") +
@@ -145,8 +144,8 @@ results |>
   geom_point(aes(x = roas), size = 3.2, color = "#014D64") +
   geom_point(aes(x = true_roas), size = 3.2, shape = 18, color = "#C83E2B") +
   labs(
-    title    = "Zero-Shot MarketCausal-PFN on Zalando's Endogenous MMM Benchmark",
-    subtitle = "Blue dot = PFN estimate (90% CI) | Red diamond = True ROAS | Standard MMM PLA = 10.66x",
+    title    = "Fast First Pass, Honest Ranges, Instant Geo-Test Updates",
+    subtitle = "Blue dot = MarketCausal-PFN (90% CI) | Red diamond = True ROAS",
     x = "Return on Ad Spend (ROAS)",
     y = NULL
   ) +
@@ -156,62 +155,32 @@ results |>
 
 ---
 
-## 3. Results: Why This Matters for Real Budgets (Not Just Benchmarks)
+## 3. Where It Fits in a Real Team’s Stack
 
-Encoding the full 156-week table and running all queries took **0.61 seconds on a standard CPU**. For a direct head-to-head comparison on the exact same observed columns, I also fit **`pymc-marketing 1.6.1`** (standard `GeometricAdstock(l_max=6)` + `LogisticSaturation()`, `yearly_seasonality=3`, `2×300` NUTS draws, default weakly-informative priors), which took **51.5 seconds**:
+I do not use MarketCausal-PFN to replace PyMC-Marketing or Google Meridian. I use it for the **90% of meetings where speed and honest uncertainty beat waiting for a full refit**:
 
-| Channel | True ROAS | PyMC-Marketing NUTS *(51.5s)* | MarketCausal-PFN *(0.61s)* | Truth in 90% CI? |
-|---|---:|---:|---:|:---:|
-| **TV** | `1.56x` | `2.08x` `[0.37x, 4.07x]` | **`1.55x`** `[0.11x, 4.18x]` | Both Yes |
-| **Meta** | `2.90x` | `2.14x` `[0.06x, 7.14x]` | **`3.37x`** `[0.21x, 8.38x]` | Both Yes |
-| **PLA** *(unanchored)* | `4.20x` | **`10.21x`** `[6.45x, 13.96x]` | **`2.29x`** `[0.17x, 5.64x]` | PyMC **No** · PFN **Yes** |
-| **PLA** *(+1 geo-test)* | `4.20x` | `4.31x` *(Heusch, 2 structural tests)* | **`4.13x`** `[1.13x, 8.83x]` | **Yes** |
+1. **New-client onboarding & short histories:** When a brand only has 26 to 52 weeks of clean data, default per-brand MCMC struggles badly. On a 26-week semi-synthetic retail test, default PyMC-Marketing had `1,217.6%` median ROI error; MarketCausal-PFN landed at `53.6%` in `0.05s`.
+2. **Live budget meetings:** Re-querying holdout and heavy-up scenarios (`multiplier = 0.5`, `1.5`, `2.0`) takes milliseconds instead of hours, so you can explore trade-offs live with planners.
+3. **Prioritizing which channel to test next:** Sort channels by interval width and spend at risk. Put your next geo-test where the range is widest—not where the dashboard looks prettiest.
+4. **Handoff to formal Bayesian MMM:** When finance needs an auditable final model, export tempered priors with `bridges.py` into PyMC-Marketing or Meridian—ideally derived from an earlier period so you do not count the same weeks twice.
 
-![MarketCausal-PFN vs. PyMC-Marketing NUTS on Zalando's Benchmark](/figures/postXX/zalando-roas-economist.png)
+### Honest limitations to keep in mind
 
-Look at what happens to a EUR 8M annual budget under both estimates:
-
-- **Under PyMC-Marketing NUTS (`PLA = 10.21x`):** Any budget optimizer will drain TV (`1.56x`) and Meta (`2.90x`) to pour millions into Paid Search, chasing credit that was actually generated by promotions and organic demand. Our run with `pymc-marketing 1.6.1` reproduced Heusch’s `10.66x` finding closely—and excluded the true `4.20x` from its 90% credible interval.
-- **Under MarketCausal-PFN (unanchored):** Because the network was pre-trained on endogenous bidding and demand-harvesting Brand Search, it underestimates PLA (`2.29x` vs. `4.20x`), keeps the true value inside its 90% credible interval, closely tracks TV (`1.55x` vs. `1.56x`) and Meta (`3.37x` vs. `2.90x`), and avoids the `10.21x` over-allocation—**84x faster on CPU**.
-- **After a single geo-experiment:** Feeding one 4-week go-dark test updates PLA from `2.29x` to **`4.13x`**—within 1.6% of the true `4.20x`. *(Note why the absolute credible interval widens from `5.47x` to `7.70x`: shifting a skewed posterior upward nearly doubles its scale, while **relative** width narrows by 22%, from `2.39` to `1.86`. As anchor SE tightens from `1,500K` → `400K` → `110K EUR`, both absolute and relative widths contract monotonically—and widen again when two tests conflict.)* For comparison, Heusch’s specialized structural geo-estimator needed **two** geo-experiments to reach `4.31x`.
-
-To check whether this holds across different history lengths, I ran the same **`pymc-marketing 1.6.1` NUTS** comparison on real weekly retail sales (`mmm_stan`, 6 injected ground-truth media channels):
-
-| Horizon | PyMC-Marketing NUTS *(default priors)* | MarketCausal-PFN *(zero-shot)* | CPU Speedup |
-|---|---:|---:|---:|
-| **26 weeks** *(cold start)* | `1,217.6%` MedAPE (`cov90=66.7%`, `26.8s`, 7 div.) | **`71.9%`** MedAPE (`cov90=89.1%`, `0.08s`) | **`~335x`** |
-| **52 weeks** *(1 year)* | `429.7%` MedAPE (`cov90=60.0%`, `20.2s`, 1 div.) | **`71.3%`** MedAPE (`cov90=82.8%`, `0.09s`) | **`~225x`** |
-| **156 weeks** *(3 years)* | `75.2%` MedAPE (`cov90=40.0%`, `22.1s`) | **`60.8%`** MedAPE (`cov90=81.2%`, `0.17s`) | **`~130x`** |
-
-And on a **demand-harvesting Brand Search** stress test (`r = 0.89` with sales, true incremental lift = `$0`), unanchored Ridge+adstock estimates `$260.9M` of spurious lift. MarketCausal-PFN drops that to `$15.6M` unanchored (`90%` zero-in-CI90) and `$4.9M` with a single holdout anchor (**`100%` zero-in-CI90**).
-
----
-
-## 4. How It Fits Into an Existing Stack (And Where It Still Falls Short)
-
-You do not have to throw away PyMC-Marketing or Google Meridian to get value from a pretrained causal model. In practice, the cleanest workflow is two-stage:
-
-1. **Zero-shot screening, experiment sizing, and live planning:** Run MarketCausal-PFN on CPU in under a second to get endogeneity-aware response curves, flag channels with wide epistemic uncertainty that actually *need* a geo-test, and run `~80 ms` uncertainty-aware budget reallocations.
-2. **Tempered priors for formal MCMC sign-off:** When finance or leadership wants an auditable hierarchical Bayesian MMM, export MarketCausal-PFN’s estimates via `bridges.py` into PyMC-Marketing’s `add_lift_test_measurements()` or Meridian’s `PriorDistribution(roi_m=...)`. *(Important caveat: using a posterior derived from $D_{\text{obs}}$ as a prior on the same $D_{\text{obs}}$ risks double-counting evidence, so the exporter widens standard deviations with `temper_factor = 2.5`—and the safest pattern is initializing from an earlier period or external history.)*
-
-At the same time, three honest limitations remain:
-
-- **Wide credible intervals reflect identification limits.** On 156 national weekly rows with endogenous spend, `[0.11x, 4.18x]` for TV or `[1.13x, 8.83x]` for anchored PLA reflects genuine ambiguity. Narrow bands on observational data usually mean strong assumed priors, not discovered signal.
-- **Real grocery scanner panels are harder than synthetic ones.** Across four real **Dominick’s Finer Foods** categories (Bath Soap, Paper Towels, Canned Tuna, Cereals; `74–78` stores × `208` weeks), MarketCausal-PFN beats Ridge on `MAE` in **8 out of 8** category × promo cells (`21%–77%` lower in **6 of 8** cells, `7%–11%` in the other two). However, comparing against a **zero-lift baseline** shows that most of that advantage comes from avoiding overfitting: MarketCausal-PFN clearly beats zero-lift on the two strong-signal cells (`wsoa deal_B`: `-13%`, `wtna deal_S`: `-28%`), roughly ties or trails shrinkage on the remaining six noisy cells, and its 90% credible intervals remain under-covered (`12.5%–50.0%`).
-- **Fair MCMC caveats.** In the `mmm_stan` horizon table above, PyMC-Marketing ran with default weakly-informative priors and `2×300` NUTS draws on one seed per horizon—hand-tuned domain priors and 4 longer chains would improve PyMC’s stability, though they cannot fix observational endogeneity on Zalando without geo-tests.
+- **Wide bands are real.** With 156 national weekly rows and endogenous spend, a band like `[0.14x, 11.71x]` tells you observational data alone cannot pin TV down. Treat that as a prompt to design a test, not as a reason to hide the uncertainty.
+- **Noisy retail promotions are hard.** On four real **Dominick's Finer Foods** grocery categories, MarketCausal-PFN beats Ridge regression across every category and promotion type, but against a simple zero-lift baseline it only clearly wins on the strongest-signal promotions—and its intervals are too narrow there.
+- **It moves conservatively on a single test.** Because the model is tuned to ignore noisy, uninformative experiments rather than chase them, one 4-week test nudges the full 3-year PLA estimate (`1.96x → 2.50x`) instead of snapping all the way to `4.20x`. A second consistent test moves it further (`2.83x`).
 
 ---
 
 ## Takeaways
 
-You do not need a foundation model to replace incrementality testing. On observational data alone, no architecture can break observational equivalence when budgets chase demand.
+You do not need a foundation model to replace incrementality testing. No algorithm can read a brand's mind when budgets chase demand.
 
-What a pretrained causal foundation model *does* upgrade is the baseline we start from. Instead of fitting an uncalibrated regression from scratch on 52 noisy weeks—and over-crediting Paid Search—you can start with a million-world causal prior in **under a second on CPU**, stay honest about what the data cannot separate, and update estimates immediately when a geo-experiment lands.
+What you *do* get is a much better daily starting point: a causal baseline that runs in under a second on CPU, refuses to panic over noisy tests, flags conflicting evidence visibly, and plugs cleanly into R and your existing MMM stack.
 
 ### Resources
 
-- **Working paper (PDF):** [MarketCausal-PFN: Amortized Causal Inference for MMM](https://github.com/flovv/marketcausal-pfn/blob/main/paper/marketcausal_pfn_working_paper.pdf)
 - **Code, R/Python API & PyMC/Meridian bridges:** [github.com/flovv/marketcausal-pfn](https://github.com/flovv/marketcausal-pfn)
-- **Pretrained weights & JSON benchmark reports:** [huggingface.co/fteschner/marketcausal-pfn](https://huggingface.co/fteschner/marketcausal-pfn)
+- **Pretrained weights (MIT license):** [huggingface.co/fteschner/marketcausal-pfn](https://huggingface.co/fteschner/marketcausal-pfn)
+- **Full working paper (for the math and ablations):** [marketcausal_pfn_working_paper.pdf](https://github.com/flovv/marketcausal-pfn/blob/main/paper/marketcausal_pfn_working_paper.pdf)
 - **Zalando endogenous MMM benchmark:** Heusch, N. (2026). *A Synthetic Benchmark Dataset with Endogenous Marketing Spend for Validating Marketing Mix Models*. [arXiv:2608.21130](https://arxiv.org/abs/2608.21130) | [github.com/niklas-heusch/mmm-materials](https://github.com/niklas-heusch/mmm-materials)
-- **Companion geo-calibration paper:** Heusch, N. (2026). *Structural Estimation of Marketing Mix Model Parameters from Geo-Experiments*. [arXiv:2608.21128](https://arxiv.org/abs/2608.21128)
