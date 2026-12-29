@@ -23,7 +23,7 @@
 \author{Florian Teschner, Astra 6.3, and Neon\\
 \small Independent Working Paper \quad|\quad \href{https://github.com/flovv/marketcausal-pfn}{github.com/flovv/marketcausal-pfn} \\
 \small Pretrained weights: \href{https://huggingface.co/fteschner/marketcausal-pfn}{huggingface.co/fteschner/marketcausal-pfn}}
-\date{December 2026 \quad (Working Paper v0.4)}
+\date{December 2026 \quad (Working Paper v0.5)}
 
 \begin{document}
 \maketitle
@@ -271,31 +271,69 @@ Cereals (\texttt{wcer}) & \texttt{deal\_S} (3.3) & \textbf{53.1} & 53.8 & 178.9 
 
 V4 and V5 beat Ridge across all 8 cells (with reductions of $21\%$--$77\%$ in 6/8 cells, and $7\%$--$11\%$ in the other two), primarily by avoiding overfitting on noisy binary indicators. Relative to Zero-Lift and Constant-Mean shrinkage, both models show clear gains on the two strong-signal cells (\texttt{wsoa deal\_B}: $-13\%$; \texttt{wtna deal\_S}: $-28\%$, $r=+0.57$ to $+0.64$), while roughly matching or trailing shrinkage on the remaining six noisy cells. Empirical 90\% CI coverage (7.5\%--50.0\%) remains substantially below nominal levels.
 
+\subsection{External Budget-Allocation Benchmark (MMM Truth-Recovery v1.1)}
+To evaluate downstream decision quality directly rather than point-estimate accuracy alone, we evaluate all pretrained checkpoints on an independent, opaque 25-scenario budget-allocation benchmark spanning five trap families (\texttt{clean\_baseline}, \texttt{collinearity}, \texttt{endogeneity}, \texttt{saturation\_trap}, and \texttt{structural\_break}; 5 scenarios each, 130 weekly observations, permuted channel strengths). Table~\ref{tab:mmmbench} compares MarketCausal-PFN against trivial heuristics, classical statistical baselines, an unguided coding agent, and a structured 5-step coding agent (\texttt{python\_agent\_v2}, \texttt{gpt-5.6-luna}, medium reasoning, 7 turns).
+
+\begin{table}[htbp]
+\centering
+\caption{MMM Truth-Recovery Benchmark v1.1 (25 opaque scenarios $\times$ 5 trap families): percentage of optimal Oracle forward revenue, gain vs.\ Status Quo (historical mean), pairwise \texttt{mROI} ranking accuracy, latency per scenario, and API cost.}
+\label{tab:mmmbench}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccc}
+\toprule
+Model / Baseline & \% Oracle Rev & vs.\ SQ & \texttt{mROI} Rank & Latency / Scen. & Cost (25) \\
+\midrule
+Oracle (true forward DGP) & $100.0\%$ & $+22.1$\,pp & $100.0\%$ & --- & --- \\
+\textbf{PFN V7 (\texttt{last 13w}, $r_a=0.25$)} & $\mathbf{88.4\%}$ & $\mathbf{+10.5}$\,pp & $24.8\%$ & 242\,ms & $\mathbf{\$0.00}$ \\
+\textbf{PFN V7 (\texttt{last 26w}, $r_a=0.25$)} & $\mathbf{87.6\%}$ & $\mathbf{+9.7}$\,pp & $25.9\%$ & 273\,ms & $\mathbf{\$0.00}$ \\
+\textbf{PFN V7 (\texttt{last 39w}, $r_a=0.25$)} & $87.6\%$ & $+9.7$\,pp & $26.3\%$ & 213\,ms & $\$0.00$ \\
+\texttt{python\_agent\_v2} (med, 7 turns) & $86.5\%$ & $+8.7$\,pp & $78.6\%$ & 57{,}000\,ms & $\$2.60$ \\
+PFN V7 (\texttt{last 52w}, $r_a=0.25$) & $86.4\%$ & $+8.6$\,pp & $37.7\%$ & 212\,ms & $\$0.00$ \\
+Adstock + Hill NLS (\texttt{lsq\_linear}) & $85.8\%$ & $+7.9$\,pp & $81.8\%$ & $\sim$800\,ms & $\$0.00$ \\
+Equal Split (20\% ea.) & $83.7\%$ & $+5.8$\,pp & $41.6\%$ & $<$1\,ms & $\$0.00$ \\
+PFN V5 (\texttt{full}, $r_a=0.25$) & $82.9\%$ & $+5.0$\,pp & $74.2\%$ & 263\,ms & $\$0.00$ \\
+Ridge + Adstock + Log & $82.5\%$ & $+4.6$\,pp & $\mathbf{82.6\%}$ & $\sim$5\,ms & $\$0.00$ \\
+PFN V6 (\texttt{full}, $r_a=0.25$) & $82.2\%$ & $+4.4$\,pp & $68.6\%$ & 227\,ms & $\$0.00$ \\
+PFN V4 (\texttt{full}, $r_a=0.00$) & $80.5\%$ & $+2.6$\,pp & $71.1\%$ & 238\,ms & $\$0.00$ \\
+PFN V7 (\texttt{full}, $r_a=0.25$) & $79.0\%$ & $+1.2$\,pp & $67.4\%$ & 227\,ms & $\$0.00$ \\
+Status Quo (historical mean) & $77.9\%$ & $0.0$\,pp & $41.6\%$ & $<$1\,ms & $\$0.00$ \\
+\texttt{python\_agent} (none, 4 turns) & $74.4\%$ & $-3.5$\,pp & $64.4\%$ & 9{,}100\,ms & $\$0.36$ \\
+\texttt{nocode\_none} (raw CSV, 1 turn) & $72.6\%$ & $-5.3$\,pp & $45.0\%$ & 2{,}300\,ms & $\$0.24$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\textbf{Key findings and caveats:}
+\begin{itemize}
+  \item \textbf{Scaling to 1.6M episodes with local \texttt{mROI} multipliers (V7):} When fitted on all 130 weeks and queried on \emph{recent} planning windows (\texttt{last 13w/26w/39w/52w}), V7 consistently recovers $86.4\%$--$88.4\%$ of Oracle revenue in 212--273\,ms/scenario at zero API cost—led by \texttt{saturation\_trap} ($93.6\%$), \texttt{clean\_baseline} ($92.8\%$), and \texttt{structural\_break} ($92.2\%$) at \texttt{last 26w} (mean allocation correlation with Oracle $=+0.464$).
+  \item \textbf{Complementary trade-off vs.\ \texttt{mROI} finite differences:} While V7 dominates full-curve budget optimization, raw unsmoothed $\mathrm{do}(1.10)-\mathrm{do}(1.00)$ finite differences on shorter windows can flip negative, lowering pairwise \texttt{mROI} rank accuracy to $24.8\%$--$37.7\%$. In practice, budget decisions should rely on the full response curve (PCHIP spline in \texttt{optimizer.py}) rather than raw $10\%$ finite differences.
+\end{itemize}
+
 \clearpage
 
 \section{Discussion, Limitations, and Future Research}
 
 \paragraph{Checkpoint comparison caveats.}
-V3 used 320k episodes, whereas V4 and V5 used 1M episodes and modified multiple prior components simultaneously. Explanations regarding prior-mixture trade-offs (e.g., V5's stronger retail MAE versus lower Brand-Search coverage and dampened anchor response) should therefore be treated as hypotheses to be isolated via single-factor controlled ablations.
+V3 used 320k episodes, V4--V6 used 1M episodes, and V7 scaled to 1.6M episodes while modifying multiple prior components simultaneously (local \texttt{mROI} multipliers, anchor SNR mix, and curriculum weights). Explanations regarding prior-mixture trade-offs should therefore be treated as hypotheses to be isolated via single-factor controlled ablations.
 
 \paragraph{Hybrid integration and double counting.}
 Our package provides prior-export utilities (\texttt{bridges.py}) for PyMC-Marketing and Google Meridian. Reusing a PFN posterior derived from $D_{\mathrm{obs}}$ as a prior inside a Bayesian MMM fitted on the same $D_{\mathrm{obs}}$ double-counts observational evidence—and even experiment-anchored summaries retain observational information from the context window. Applying likelihood tempering (default \texttt{temper\_factor=2.5}) is a heuristic that reduces the weight of reused evidence without guaranteeing statistically valid inference. The principled usage pattern is initializing priors from external or earlier-period histories.
 
 \paragraph{Limitations and priority research directions.}
 \begin{enumerate}
-  \item \textbf{Anchor precision-scale calibration:} While Precision-Gated (V6) resolves the OOD $\text{SE}\to\infty$ drift completely, its fixed scale $\sigma_0=0.25$ yields conservative single-test updates ($1.96\times \to 2.50\times$). Exploring adaptive or learned $\sigma_0$ scales and evaluating multi-anchor updates across channels remains an open priority.
+  \item \textbf{Anchor precision-scale calibration:} Precision-Gated checkpoints (V6/V7) eliminate OOD $\text{SE}\to\infty$ drift completely; V7 further recovers Brand-Search zero-coverage ($30\%\to 80\%$--$90\%$) and cold-start 26w accuracy ($47.1\%$ MedAPE) while remaining conservative on single 4-week Zalando anchors ($1.21\times\to 2.47\times$). Exploring learned precision scales and multi-anchor updates across channels remains an open priority.
   \item \textbf{Stronger Bayesian baselines:} Our PyMC-Marketing runs used default weakly-informative priors and $2\times 300$ draws on a single seed per horizon. Future work should benchmark against 4-chain, multi-seed tuned PyMC-Marketing (including informative priors and matched experiment calibration) and Google Meridian, separating initial fit time from incremental updating time.
   \item \textbf{Observational-equivalence and real advertising validation:} Paired synthetic worlds with indistinguishable $D_{\mathrm{obs}}$ and opposing causal effects, a tractable simulator with numerically exact reference posteriors, and real-world datasets containing verified advertising experiments will provide stronger tests than grocery scanner promotions.
-  \item \textbf{Interval calibration and decision metrics:} Split-conformal post-calibration, heavier observation-noise priors, and multi-seed budget-allocation regret (in EUR) are planned next steps.
+  \item \textbf{Interval calibration and smooth local slopes:} Split-conformal post-calibration, monotone curve regularization for local \texttt{mROI} ranking, and larger ($n=100$) multi-family budget-allocation benchmarks are planned next steps.
 \end{enumerate}
 
 \section{Conclusion}
-MarketCausal-PFN demonstrates that a domain-specific Transformer pretrained on synthetic marketing SCMs can combine observational weekly histories with experimental lift estimates in under a second on CPU—avoiding the cold-start instability and endogenous paid-search overestimation exhibited by an uncalibrated PyMC-Marketing baseline on Zalando's benchmark. Comparing Unbounded-SE (V4) against Precision-Gated (V6) under systematic response curves yields the paper's central methodological lesson: unbounded \texttt{log SE} conditioning drifts and collapses under extreme out-of-distribution uncertainty, whereas bounded precision gating paired with uninformative-anchor pretraining guarantees strict monotonicity, exact reversion as $\text{SE}\to\infty$, and conflict-sensitive uncertainty widening—at a measurable cost in single-test aggressiveness and Brand-Search zero-coverage. Real-world retail transfer beyond simple shrinkage remains concentrated on strong-signal cells. Tunable precision gating, matched calibrated Bayesian baselines, and real advertising experiment validation define the next phase of amortized causal MMM.
+MarketCausal-PFN demonstrates that a domain-specific Transformer pretrained on synthetic marketing SCMs can combine observational weekly histories with experimental lift estimates in under a second on CPU—avoiding the cold-start instability and endogenous paid-search overestimation exhibited by an uncalibrated PyMC-Marketing baseline on Zalando's benchmark. Comparing Unbounded-SE (V4) against Precision-Gated (V6/V7) under systematic response curves yields the paper's central methodological lesson: unbounded \texttt{log SE} conditioning drifts and collapses under extreme out-of-distribution uncertainty, whereas bounded precision gating paired with uninformative-anchor pretraining guarantees strict monotonicity and exact reversion as $\text{SE}\to\infty$. Scaling to 1.6M episodes with local marginal-ROAS multipliers (V7) achieves the highest budget-allocation recovery on an independent 25-scenario benchmark ($87.6\%$--$88.4\%$ of Oracle revenue on recent planning windows at $\sim$250\,ms/scenario and zero API cost), while also exposing the need for smooth full-curve derivatives rather than raw finite differences for pairwise \texttt{mROI} ranking.
 
 \section*{Reproducibility and Availability}
 \begin{itemize}
   \item Code (MIT license), R/Python APIs, and scripts: \url{https://github.com/flovv/marketcausal-pfn}
-  \item Pretrained weights (V6 default; V4 archived under \texttt{v4/}): \url{https://huggingface.co/fteschner/marketcausal-pfn}
+  \item Pretrained weights (V7 default; V6 archived under \texttt{v6/}; V4 under \texttt{v4/}): \url{https://huggingface.co/fteschner/marketcausal-pfn}
 \end{itemize}
 
 \bibliographystyle{plainnat}

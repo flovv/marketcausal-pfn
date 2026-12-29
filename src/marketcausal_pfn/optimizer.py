@@ -71,6 +71,13 @@ def optimize_budget_allocation(
 
     Uses a single batched PFN forward pass across all (channel, multiplier) grid points,
     fits smooth shape-preserving PCHIP splines, and solves via SLSQP with exact gradients.
+
+    Practical guidance:
+        Fit the predictor on the **full** observed history, then pass a **recent planning
+        window** (e.g., last 13--26 weeks) via ``t_start`` / ``t_end`` when optimizing
+        next-period budgets after potential structural shifts. For ranking marginal ROI
+        across channels, prefer the spline-based ``marginal_iroas`` returned here over
+        raw unsmoothed ``do(1.10) - do(1.00)`` finite differences.
     """
     channels = list(channel_window_spend.keys())
     if not channels:

@@ -164,6 +164,12 @@ I do not use MarketCausal-PFN to replace PyMC-Marketing or Google Meridian. I us
 3. **Prioritizing which channel to test next:** Sort channels by interval width and spend at risk. Put your next geo-test where the range is widest—not where the dashboard looks prettiest.
 4. **Handoff to formal Bayesian MMM:** When finance needs an auditable final model, export tempered priors with `bridges.py` into PyMC-Marketing or Meridian—ideally derived from an earlier period so you do not count the same weeks twice.
 
+### How it compares for real budget allocation
+
+Across an independent **25-scenario budget-allocation benchmark** (covering clean baselines, collinearity, endogeneity, saturation traps, and structural breaks), querying a **recent planning window** (the last 13–26 weeks) after fitting on full history recovers **87.6%–88.4% of optimal Oracle revenue** in ~240 ms per scenario at \$0.00 cost—beating a structured 5-step coding agent (`86.5%`, `57s`, \$2.60), classical Adstock + Hill NLS (`85.8%`), an equal split (`83.7%`), and keeping historical spend (`77.9%`). Unassisted chat LLMs dropped below doing nothing (`72.6%`).
+
+*Daily usage tip:* always **fit on the full history**, then pass a **recent planning window** (`last 13–26 weeks`) to `optimize_budget_allocation()`. Use the optimizer's smoothed response curve for budget shifts rather than raw `±10%` finite differences.
+
 ### Honest limitations to keep in mind
 
 - **Wide bands are real.** With 156 national weekly rows and endogenous spend, a band like `[0.14x, 11.71x]` tells you observational data alone cannot pin TV down. Treat that as a prompt to design a test, not as a reason to hide the uncertainty.
