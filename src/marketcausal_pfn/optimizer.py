@@ -51,6 +51,61 @@ class BudgetOptimizationResult:
         }
 
 
+def _pava_nondecreasing(y: np.ndarray) -> np.ndarray:
+    """Pool Adjacent Violators Algorithm (PAVA) for non-decreasing isotonic projection."""
+    vals = np.asarray(y, dtype=np.float64)
+    blocks: list[list[float]] = []
+    for v in vals:
+        blocks.append([float(v), 1.0])
+        while len(blocks) >= 2 and (blocks[-2][0] / blocks[-2][1]) > (blocks[-1][0] / blocks[-1][1]):
+            b2 = blocks.pop()
+            blocks[-1][0] += b2[0]
+            blocks[-1][1] += b2[1]
+    out = np.empty(len(vals), dtype=np.float64)
+    idx = 0
+    for s, c in blocks:
+        cnt = int(c)
+        out[idx : idx + cnt] = s / c
+        idx += cnt
+    return out
+
+
+def estimate_marginal_iroas(
+    inference: MarketCausalPFNInference,
+    channel_window_spend: dict[str, float],
+    t_start: int,
+    t_end: int,
+    at_multiplier: float = 1.0,
+    grid_multipliers: Sequence[float] = (0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0),
+) -> dict[str, float]:
+    """Estimate smooth marginal iROAS per channel via a single batched response-curve pass.
+
+    Evaluates all ``(channel, multiplier)`` grid points in a single ``do_batch`` call
+    (avoiding cross-batch query-decoder self-attention drift), projects each curve to be
+    monotone non-decreasing via PAVA, fits a shape-preserving PCHIP spline, and returns
+    ``d(Lift)/d(Spend)`` evaluated at ``at_multiplier``.
+    """
+    channels = list(channel_window_spend.keys())
+    if not channels:
+        raise ValueError("channel_window_spend must contain at least one channel.")
+
+    grid = np.array(sorted({float(m) for m in grid_multipliers} | {float(at_multiplier)}), dtype=np.float64)
+    queries = [(ch, t_start, t_end, float(m)) for ch in channels for m in grid]
+    ests = inference.do_batch(queries)
+
+    n_g = len(grid)
+    mroi: dict[str, float] = {}
+    for i, ch in enumerate(channels):
+        sp = float(channel_window_spend[ch])
+        if sp <= 0.0:
+            mroi[ch] = 0.0
+            continue
+        ys = np.array([ests[i * n_g + j].mean_lift for j in range(n_g)], dtype=np.float64)
+        spl = PchipInterpolator(grid, _pava_nondecreasing(ys))
+        mroi[ch] = float(max(spl.derivative()(float(at_multiplier)) / sp, 0.0))
+    return mroi
+
+
 def optimize_budget_allocation(
     inference: MarketCausalPFNInference,
     channel_window_spend: dict[str, float],
@@ -168,8 +223,7 @@ def optimize_budget_allocation(
 
     # Evaluate final optimized multipliers directly through the PFN for exact credible intervals
     final_ests = inference.do_batch([(ch, t_start, t_end, float(m_opt[i])) for i, ch in enumerate(channels)])
-    step_mults = np.minimum(m_opt + 0.05, max_mult + 0.05)
-    step_ests = inference.do_batch([(ch, t_start, t_end, float(step_mults[i])) for i, ch in enumerate(channels)])
+    mono_derivs = [PchipInterpolator(grid, _pava_nondecreasing(means_centered[i])).derivative() for i in range(n_ch)]
 
     allocations: list[ChannelAllocation] = []
     tot_lift = 0.0
@@ -180,15 +234,13 @@ def optimize_budget_allocation(
         cur_s = float(base_spend[i])
         rec_s = float(m_opt[i] * cur_s)
         fe = final_ests[i]
-        se = step_ests[i]
         off = float(base_offset[i, 0])
 
         exp_lift = float(fe.mean_lift - off)
         ci50 = (float(fe.ci50[0] - off), float(fe.ci50[1] - off))
         ci90 = (float(fe.ci90[0] - off), float(fe.ci90[1] - off))
 
-        d_spend_step = max((step_mults[i] - m_opt[i]) * cur_s, 1e-6)
-        marg_iroas = float((se.mean_lift - fe.mean_lift) / d_spend_step) if cur_s > 0 else 0.0
+        marg_iroas = float(max(mono_derivs[i](float(m_opt[i])) / cur_s, 0.0)) if cur_s > 0 else 0.0
         d_spend_from_base = rec_s - cur_s
         avg_iroas = float(exp_lift / d_spend_from_base) if abs(d_spend_from_base) > 1e-6 else marg_iroas
 

@@ -9,10 +9,32 @@ import numpy as np
 from marketcausal_pfn.mcp_server import MarketCausalToolService, _experiment_trust_diagnostic
 from marketcausal_pfn.model.inference import MarketCausalPFNInference
 from marketcausal_pfn.model.network import MarketCausalPFN, ModelConfig
-from marketcausal_pfn.optimizer import optimize_budget_allocation
+from marketcausal_pfn.optimizer import _pava_nondecreasing, estimate_marginal_iroas, optimize_budget_allocation
 from marketcausal_pfn.training.train import TrainConfig, train
 
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "configs"
+
+
+def test_pava_and_estimate_marginal_iroas() -> None:
+    proj = _pava_nondecreasing(np.array([1.0, 3.0, 2.0, 5.0, 4.0]))
+    assert np.all(np.diff(proj) >= -1e-12)
+    assert np.allclose(proj, [1.0, 2.5, 2.5, 4.5, 4.5])
+
+    model = MarketCausalPFN(ModelConfig.tiny())
+    inf = MarketCausalPFNInference(model, device="cpu")
+    rng = np.random.default_rng(23)
+    t = 40
+    y = rng.normal(1000.0, 120.0, size=t)
+    media = {
+        "tv": rng.uniform(20.0, 80.0, size=t),
+        "search": rng.uniform(10.0, 40.0, size=t),
+    }
+    inf.fit_arrays(y=y, media=media)
+    win_spend = {k: float(np.sum(v[24:40])) for k, v in media.items()}
+    mroi = estimate_marginal_iroas(inf, win_spend, t_start=24, t_end=40)
+    assert set(mroi.keys()) == {"tv", "search"}
+    for val in mroi.values():
+        assert np.isfinite(val) and val >= 0.0
 
 
 def test_budget_optimizer_respects_budget_and_bounds() -> None:
@@ -46,6 +68,7 @@ def test_budget_optimizer_respects_budget_and_bounds() -> None:
     for a in res.allocations:
         assert 0.5 - 1e-4 <= a.multiplier <= 1.5 + 1e-4
         assert a.ci90[0] <= a.ci50[0] <= a.ci50[1] <= a.ci90[1]
+        assert a.marginal_iroas >= 0.0
 
 
 def test_experiment_trust_diagnostics() -> None:

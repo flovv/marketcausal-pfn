@@ -276,7 +276,7 @@ To evaluate downstream decision quality directly rather than point-estimate accu
 
 \begin{table}[htbp]
 \centering
-\caption{MMM Truth-Recovery Benchmark v1.1 (25 opaque scenarios $\times$ 5 trap families): percentage of optimal Oracle forward revenue, gain vs.\ Status Quo (historical mean), pairwise \texttt{mROI} ranking accuracy, latency per scenario, and API cost.}
+\caption{MMM Truth-Recovery Benchmark v1.1 (25 opaque scenarios $\times$ 5 trap families): percentage of optimal Oracle forward revenue, gain vs.\ Status Quo (historical mean), pairwise \texttt{mROI} ranking accuracy, latency per scenario, and API cost. For V7 recent windows, \texttt{mROI} rank reports single-batch isotonic PCHIP derivatives (\texttt{estimate\_marginal\_iroas}); raw two-batch $\mathrm{do}(1.10)-\mathrm{do}(1.00)$ finite differences scored $24.8\%$--$37.7\%$ due to query-decoder self-attention batch shift.}
 \label{tab:mmmbench}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{lccccc}
@@ -284,18 +284,18 @@ To evaluate downstream decision quality directly rather than point-estimate accu
 Model / Baseline & \% Oracle Rev & vs.\ SQ & \texttt{mROI} Rank & Latency / Scen. & Cost (25) \\
 \midrule
 Oracle (true forward DGP) & $100.0\%$ & $+22.1$\,pp & $100.0\%$ & --- & --- \\
-\textbf{PFN V7 (\texttt{last 13w}, $r_a=0.25$)} & $\mathbf{88.4\%}$ & $\mathbf{+10.5}$\,pp & $24.8\%$ & 242\,ms & $\mathbf{\$0.00}$ \\
-\textbf{PFN V7 (\texttt{last 26w}, $r_a=0.25$)} & $\mathbf{87.6\%}$ & $\mathbf{+9.7}$\,pp & $25.9\%$ & 273\,ms & $\mathbf{\$0.00}$ \\
-\textbf{PFN V7 (\texttt{last 39w}, $r_a=0.25$)} & $87.6\%$ & $+9.7$\,pp & $26.3\%$ & 213\,ms & $\$0.00$ \\
+\textbf{PFN V7 (\texttt{last 13w}, $r_a=0.25$)} & $\mathbf{88.4\%}$ & $\mathbf{+10.5}$\,pp & $81.3\%$ & 242\,ms & $\mathbf{\$0.00}$ \\
+\textbf{PFN V7 (\texttt{last 26w}, $r_a=0.25$)} & $\mathbf{87.6\%}$ & $\mathbf{+9.7}$\,pp & $81.4\%$ & 273\,ms & $\mathbf{\$0.00}$ \\
+\textbf{PFN V7 (\texttt{last 39w}, $r_a=0.25$)} & $87.6\%$ & $+9.7$\,pp & $\mathbf{82.6\%}$ & 213\,ms & $\$0.00$ \\
 \texttt{python\_agent\_v2} (med, 7 turns) & $86.5\%$ & $+8.7$\,pp & $78.6\%$ & 57{,}000\,ms & $\$2.60$ \\
-PFN V7 (\texttt{last 52w}, $r_a=0.25$) & $86.4\%$ & $+8.6$\,pp & $37.7\%$ & 212\,ms & $\$0.00$ \\
+PFN V7 (\texttt{last 52w}, $r_a=0.25$) & $86.4\%$ & $+8.6$\,pp & $81.4\%$ & 212\,ms & $\$0.00$ \\
 Adstock + Hill NLS (\texttt{lsq\_linear}) & $85.8\%$ & $+7.9$\,pp & $81.8\%$ & $\sim$800\,ms & $\$0.00$ \\
 Equal Split (20\% ea.) & $83.7\%$ & $+5.8$\,pp & $41.6\%$ & $<$1\,ms & $\$0.00$ \\
 PFN V5 (\texttt{full}, $r_a=0.25$) & $82.9\%$ & $+5.0$\,pp & $74.2\%$ & 263\,ms & $\$0.00$ \\
 Ridge + Adstock + Log & $82.5\%$ & $+4.6$\,pp & $\mathbf{82.6\%}$ & $\sim$5\,ms & $\$0.00$ \\
 PFN V6 (\texttt{full}, $r_a=0.25$) & $82.2\%$ & $+4.4$\,pp & $68.6\%$ & 227\,ms & $\$0.00$ \\
 PFN V4 (\texttt{full}, $r_a=0.00$) & $80.5\%$ & $+2.6$\,pp & $71.1\%$ & 238\,ms & $\$0.00$ \\
-PFN V7 (\texttt{full}, $r_a=0.25$) & $79.0\%$ & $+1.2$\,pp & $67.4\%$ & 227\,ms & $\$0.00$ \\
+PFN V7 (\texttt{full}, $r_a=0.25$) & $79.0\%$ & $+1.2$\,pp & $73.9\%$ & 227\,ms & $\$0.00$ \\
 Status Quo (historical mean) & $77.9\%$ & $0.0$\,pp & $41.6\%$ & $<$1\,ms & $\$0.00$ \\
 \texttt{python\_agent} (none, 4 turns) & $74.4\%$ & $-3.5$\,pp & $64.4\%$ & 9{,}100\,ms & $\$0.36$ \\
 \texttt{nocode\_none} (raw CSV, 1 turn) & $72.6\%$ & $-5.3$\,pp & $45.0\%$ & 2{,}300\,ms & $\$0.24$ \\
@@ -303,10 +303,10 @@ Status Quo (historical mean) & $77.9\%$ & $0.0$\,pp & $41.6\%$ & $<$1\,ms & $\$0
 \end{tabular}}
 \end{table}
 
-\textbf{Key findings and caveats:}
+\textbf{Key findings and query-batching insight:}
 \begin{itemize}
   \item \textbf{Scaling to 1.6M episodes with local \texttt{mROI} multipliers (V7):} When fitted on all 130 weeks and queried on \emph{recent} planning windows (\texttt{last 13w/26w/39w/52w}), V7 consistently recovers $86.4\%$--$88.4\%$ of Oracle revenue in 212--273\,ms/scenario at zero API cost—led by \texttt{saturation\_trap} ($93.6\%$), \texttt{clean\_baseline} ($92.8\%$), and \texttt{structural\_break} ($92.2\%$) at \texttt{last 26w} (mean allocation correlation with Oracle $=+0.464$).
-  \item \textbf{Complementary trade-off vs.\ \texttt{mROI} finite differences:} While V7 dominates full-curve budget optimization, raw unsmoothed $\mathrm{do}(1.10)-\mathrm{do}(1.00)$ finite differences on shorter windows can flip negative, lowering pairwise \texttt{mROI} rank accuracy to $24.8\%$--$37.7\%$. In practice, budget decisions should rely on the full response curve (PCHIP spline in \texttt{optimizer.py}) rather than raw $10\%$ finite differences.
+  \item \textbf{Single-batch monotone spline slopes for \texttt{mROI} ranking:} Because \texttt{QueryDecoderBlock} applies self-attention across queries, evaluating homogeneous $\mathrm{do}(1.00)$ and $\mathrm{do}(1.10)$ sets in two separate batches introduced cross-batch drift ($24.8\%$--$37.7\%$ \texttt{mROI} rank). Evaluating the full multi-multiplier response grid in one batch and projecting to non-decreasing PCHIP splines (\texttt{estimate\_marginal\_iroas}) restores \texttt{mROI} rank accuracy to $81.3\%$--$82.6\%$—matching the top Ridge baseline ($82.6\%$) and exceeding \texttt{python\_agent\_v2} ($78.6\%$).
 \end{itemize}
 
 \clearpage
