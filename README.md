@@ -184,7 +184,7 @@ Guided by Japanese design principles (*Ma*, *Kanso*, *Shibui*, *Fukinsei*), bold
 **Known limitations:**
 - **Real grocery scanner panels remain hard:** Across four **Dominick’s Finer Foods** categories, MarketCausal-PFN beats Ridge across all 8 category × promo cells, but only clearly outperforms zero-lift shrinkage on the two strongest-signal cells, with under-covered 90% intervals (`7.5%–50.0%`) against noisy single-store DiD estimates.
 - **Conservative single-test anchor updates:** Precision-gated checkpoints guarantee exact reversion under extreme noise (`SE → ∞`) at the cost of more cautious single-test shifts (`1.21× → 2.47×` on Zalando PLA vs. true `4.20×`).
-- **Stronger calibrated Bayesian baselines next:** Published PyMC-Marketing baselines used default weakly-informative priors and `2×300` NUTS draws; multi-seed 4-chain tuned PyMC-Marketing, experiment-calibrated MCMC, and Google Meridian comparisons are planned next.
+- **Additional Bayesian frameworks & real ad experiments next:** This release includes 4-chain domain-informative and experiment-calibrated PyMC-Marketing NUTS baselines across multiple seeds; benchmarking against Google Meridian and a public real-world advertising geo-experiment dataset remain top priorities.
 
 ## License
 
